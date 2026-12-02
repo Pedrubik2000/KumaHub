@@ -168,7 +168,8 @@ class HubStore(
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) arrival += e.getLong("id")
-        if (changed) save()
+        // a store that couldn't be written may come back shorter: a new epoch, so no client trusts a seq from this one
+        if (changed) try { save() } catch (e: Exception) { epoch = newEpoch(); throw e }
         return answer(added, since)
     }
 

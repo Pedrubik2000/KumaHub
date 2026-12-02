@@ -246,7 +246,10 @@ class PeerSync(
             val device = deviceName()
             // no "cards": card content never leaves kumahon, only rating events and card keys (Pedro 2026-11-26)
             val (read, books) = places?.invoke() ?: (emptyMap<String, JSONObject>() to emptyMap())
-            val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() }
+            // `pick` keeps only events for keys we have: a key new since then (a mined card, an edited reading) needs the earlier events
+            // of other devices too, so a changed key set sends no since (one full answer)
+            val keySet = keys.values.toSortedSet().hashCode()
+            val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
             val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
                 .apply { since?.let { put("since", JSONObject().put("epoch", it.optString("epoch")).put("seq", it.optLong("seq"))) } }
                 .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
@@ -281,7 +284,7 @@ class PeerSync(
                 log("known words from kumapie: ${known.size}")
             }
             // only now: a sync that failed above must get the same events again next time
-            answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).toString()) }
+            answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet).toString()) }
             say("ok: sent ${events.length()}, took ${take.size}")
             log("sync with kumapie ok: sent ${events.length()}, took ${take.size}")
             true
