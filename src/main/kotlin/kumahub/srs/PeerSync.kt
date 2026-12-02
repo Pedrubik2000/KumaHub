@@ -157,7 +157,8 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
     /**
      * Asks kumapie to allow this device. The secret is made once and kept until paired (tapping again after Allow must send the same
      * one). 200 = allowed; 202 = waiting for the user's tap on kumapie (its pending list lives in memory: pair again if it restarted).
-     * Blocking.
+     * Blocking. Asks [hub], the standing hub: during a switch to another hub it stays the old one until the new one answers 200, so
+     * the caller must poll the switch with `pair(address)`, never with this one.
      */
     fun pair(): PairState = pair(hub())
 

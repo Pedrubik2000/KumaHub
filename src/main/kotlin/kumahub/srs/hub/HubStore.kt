@@ -13,7 +13,7 @@ import java.util.TreeMap
  * per language; carded = the newer `made` per device; personal = the larger `time` per (lang, text); alone_* streams as kumapie
  * (incl. its seen marks, `alone_marks`, applied to `alone_seen`).
  * Paired peers (device -> secret) live in the same file. The hub keeps no cards, media or backups (the spec allows it).
- * It keeps the newest `fsrs` per language a peer sent (answered back, as a kumapie hub answers its own) and each peer's `model` and
+ * It keeps the last `fsrs` per language a peer sent (no time in it: the last received, not the newest) (answered back, as a kumapie hub answers its own) and each peer's `model` and
  * `media` (answered as `devices`).
  * [hubName] is the answer's `device`: stable, and never the name of a kumapie device. [person] is the hub's person (kumapie: its owner).
  * [titleOf] maps a place key's rest (`alone_pos_<x>`) to its title, as kumapie's `Addons.titleOf`; the default is the rest as is.
@@ -103,7 +103,6 @@ class HubStore(
         val newProgress = JSONObject(progress.toString())
         req.optJSONObject("progress")?.let { t ->
             for (k in t.keys()) {
-                if (k == hubName) continue // the hub's own part is never taken back from a peer (DeviceFile.plan)
                 val p = t.getJSONObject(k)
                 if (newProgress.optJSONObject(k)?.let { newer(p, it) } != false) newProgress.put(k, p)
             }
@@ -119,8 +118,8 @@ class HubStore(
         }
         val newCarded = JSONObject(carded.toString())
         req.optJSONObject("carded")?.let { t ->
-            // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file); never the hub's own entry
-            for (d in t.keys()) { val c = t.getJSONObject(d); if (d != hubName && c.optLong("made") > (newCarded.optJSONObject(d)?.optLong("made", -1) ?: -1L)) newCarded.put(d, c) }
+            // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file). The hub's own name is NOT skipped (unlike
+            for (d in t.keys()) { val c = t.getJSONObject(d); if (c.optLong("made") > (newCarded.optJSONObject(d)?.optLong("made", -1) ?: -1L)) newCarded.put(d, c) }
         }
         val newPersonal = LinkedHashMap(personal)
         req.optJSONArray("personal")?.let { a ->
@@ -140,7 +139,7 @@ class HubStore(
                     .put("ease", e.getInt("ease")).put("device", e.optString("device"))
             }
         }
-        // FSRS parameters per language: the latest a peer sent (a kumapie device carries the PC-fitted ones; kumahon sends none)
+        // FSRS parameters per language: the LAST a peer sent, not the newest (kumapie's fsrs has no time; a kumapie device carries the
         val newFsrs = JSONObject(fsrs.toString())
         req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.let { newFsrs.put(l, it) } }
         val newDevices = JSONObject(devices.toString())

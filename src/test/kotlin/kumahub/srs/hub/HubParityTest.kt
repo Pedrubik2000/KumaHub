@@ -121,18 +121,29 @@ class HubParityTest {
         }
     }
 
-    @Test fun cardedWithoutMadeIsNotRefusedAndTheHubsOwnPartIsNeverTakenBack() {
+    @Test fun cardedWithoutMadeIsNotRefused() {
         val s = store()
         s.merge(file("A").put("carded", JSONObject().put("D", JSONObject().put("made", 5).put("keys", JSONArray(listOf("k1"))))))
-        val r = s.merge(file("A").put("carded", JSONObject().put("D", JSONObject().put("keys", JSONArray(listOf("k2")))).put("hub", JSONObject().put("made", 9).put("keys", JSONArray())))
-            .put("progress", JSONObject().put("hub", JSONObject("""{"pos":{"e":[1,99]}}"""))))
+        val r = s.merge(file("A").put("carded", JSONObject().put("D", JSONObject().put("keys", JSONArray(listOf("k2"))))))
         assertEquals(listOf("k1"), r.getJSONObject("carded").getJSONObject("D").getJSONArray("keys").strings()) // made 0 < 5
-        assertFalse(r.getJSONObject("carded").has("hub"))
-        assertFalse(r.getJSONObject("progress").has("hub"))
         // a hub for another person refuses "me", as kumapie does
         val other = HubStore(File(dir, "g.json"), "hub", person = "giovanna")
         assertEquals("giovanna", other.merge(file("A").put("person", "giovanna")).getString("person"))
         assertTrue(runCatching { other.merge(file("A")) }.isFailure)
+    }
+
+    @Test fun theHubsOwnDeviceSyncsLikeAnyPeer() {
+        // kumahon's HubHost: hubName = its own device name, paired locally under that name, and its PeerSync syncs as that device
+        val h = hub()
+        val own = "kumahon hub"
+        h.store.addPeer(own, "o".repeat(64))
+        assertEquals(200, pair(h, "Pixel-b2", "b".repeat(64)))
+        val sent = file(own).put("carded", JSONObject().put(own, JSONObject().put("made", 7).put("keys", JSONArray(listOf("ja|猫\tねこ")))))
+            .put("progress", JSONObject().put(own, JSONObject("""{"pos":{},"watch":{},"lookups":{},"marked":{"猫":[true,70]}}""")))
+        assertEquals(200, sync(h, own, "o".repeat(64), sent).first)
+        val got = JSONObject(sync(h, "Pixel-b2", "b".repeat(64), file("Pixel-b2")).second)
+        assertTrue(got.getJSONObject("carded").getJSONObject(own).similar(sent.getJSONObject("carded").getJSONObject(own)))
+        assertTrue(got.getJSONObject("progress").getJSONObject(own).similar(sent.getJSONObject("progress").getJSONObject(own)))
     }
 
     @Test fun theHubKeepsTheOldSecretUntilTheNewOneSignsASync() {
