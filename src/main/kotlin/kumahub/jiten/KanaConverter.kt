@@ -3,7 +3,7 @@
 package kumahub.jiten
 
 /** Jiten's two-generation result cache is left out: the conversion is a char loop, cheaper than a map probe on a phone. */
-internal object KanaConverter {
+object KanaConverter {
     fun toNormalizedHiragana(text: String): String = KanaNormalizer.normalize(toHiragana(text, convertLongVowelMark = false))
 
     fun toHiragana(text: String): String = toHiragana(text, convertLongVowelMark = true)
