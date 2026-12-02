@@ -188,4 +188,21 @@ class HubParityTest {
         assertEquals(there, d.prefs[PeerSync.HUB]); assertNull(d.prefs[PeerSync.PENDING_HUB]); assertNull(d.prefs[PeerSync.PENDING_SECRET])
         assertEquals(1, new.store.eventCount()) // synced once right after ALLOWED
     }
+    @Test fun aSyncThatChangesNothingDoesNotRewriteTheStore() {
+        val f = File(dir, "same.json")
+        val h = HubStore(f, "hub")
+        fun req(made: Long) = file("Tab").put("made", made).put("model", "SM-T970").put("label", "Tab")
+            .put("events", JSONArray().put(JSONObject().put("id", 1L).put("key", "k").put("time", 5L).put("ease", 3).put("device", "Tab")))
+            .put("progress", JSONObject().put("Tab", JSONObject().put("watch", JSONObject().put("x", JSONObject().put("pos", 1.0).put("at", 10L)))))
+            .put("known", JSONObject().put("ja", JSONObject().put("time", 7L).put("words", JSONArray().put("猫"))))
+            .put("fsrs", JSONObject().put("ja", JSONObject().put("params", "1,2")))
+        h.merge(req(100))
+        f.setLastModified(1_000_000L)
+        val again = h.merge(req(200)) // same content, only `made` moved
+        assertEquals(1_000_000L, f.lastModified(), "nothing changed: the file is not written")
+        assertEquals(1, again.getJSONArray("events").length())
+        h.merge(req(300).put("events", JSONArray().put(JSONObject().put("id", 2L).put("key", "k").put("time", 6L).put("ease", 1).put("device", "Tab"))))
+        assertTrue(f.lastModified() != 1_000_000L, "a new event is written")
+        assertEquals(2, HubStore(f, "hub").merge(file("x")).getJSONArray("events").length())
+    }
 }

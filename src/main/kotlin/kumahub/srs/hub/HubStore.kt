@@ -103,14 +103,14 @@ class HubStore(
         val from = req.getString("device")
         require(req.optString("person", person) == person) { "This file is ${req.optString("person")}'s and this hub is $person's: not merged." }
 
-        val newProgress = JSONObject(progress.toString())
+        val newProgress = copy(progress)
         req.optJSONObject("progress")?.let { t ->
             for (k in t.keys()) {
                 val p = t.getJSONObject(k)
                 if (newProgress.optJSONObject(k)?.let { newer(p, it) } != false) newProgress.put(k, p)
             }
         }
-        val newKnown = JSONObject(known.toString())
+        val newKnown = copy(known)
         req.optJSONObject("known")?.let { t ->
             for (l in t.keys()) {
                 val k = t.getJSONObject(l)
@@ -119,7 +119,7 @@ class HubStore(
                 }
             }
         }
-        val newCarded = JSONObject(carded.toString())
+        val newCarded = copy(carded)
         req.optJSONObject("carded")?.let { t ->
             // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file). The hub's own name is NOT skipped (unlike kumapie: this hub keeps no local copy of its device's data).
             for (d in t.keys()) { val c = t.getJSONObject(d); if (c.optLong("made") > (newCarded.optJSONObject(d)?.optLong("made", -1) ?: -1L)) newCarded.put(d, c) }
@@ -133,27 +133,33 @@ class HubStore(
             }
         }
         val newStreams = streams(streams, req.optJSONObject("streams") ?: JSONObject())
-        val newEvents = TreeMap(events)
+        val newEvents = ArrayList<JSONObject>() // only the ones this hub doesn't have: an event never changes once made
         req.optJSONArray("events")?.let { a ->
             for (i in 0 until a.length()) {
                 val e = a.getJSONObject(i)
                 // the four fields kumapie reads must exist: a half event is a 422, never stored
-                newEvents[e.getLong("id")] = JSONObject().put("id", e.getLong("id")).put("key", e.getString("key")).put("time", e.getLong("time"))
+                val ev = JSONObject().put("id", e.getLong("id")).put("key", e.getString("key")).put("time", e.getLong("time"))
                     .put("ease", e.getInt("ease")).put("device", e.optString("device"))
+                if (!events.containsKey(ev.getLong("id"))) newEvents.add(ev)
             }
         }
         // FSRS parameters per language: the LAST a peer sent, not the newest (kumapie's fsrs has no time; a kumapie device carries the PC-fitted ones).
-        val newFsrs = JSONObject(fsrs.toString())
-        req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.let { newFsrs.put(l, it) } }
-        val newDevices = JSONObject(devices.toString())
+        val newFsrs = copy(fsrs)
+        req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.takeIf { it.toString() != newFsrs.optJSONObject(l)?.toString() }?.let { newFsrs.put(l, it) } }
+        val newDevices = copy(devices)
         if (listOf("model", "media", "app", "caps", "label").any(req::has)) // per device: what it is and what it understands (protocol 1, 5)
             newDevices.put(from, JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("app", req.opt("app")).put("caps", req.opt("caps")).put("label", req.opt("label")).put("made", req.optLong("made")))
-        val added = newEvents.size - events.size
+        val added = newEvents.distinctBy { it.getLong("id") }.size
+        // Unchanged parts keep the very same objects (copy() is shallow, every rule only put()s a new value), so "changed" is a
+        // reference check, not a serialisation. A device's `made` alone is not a reason to write the file.
+        val changed = added > 0 || !same(newProgress, progress) || !same(newKnown, known) || !same(newCarded, carded) ||
+            !same(newStreams, streams) || !same(newFsrs, fsrs) || newPersonal.any { (k, v) -> personal[k] !== v } ||
+            devicesChanged(devices, newDevices)
 
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
-        events.clear(); events.putAll(newEvents)
-        save()
+        for (e in newEvents) events[e.getLong("id")] = e
+        if (changed) save()
         return answer(added)
     }
 
@@ -177,7 +183,7 @@ class HubStore(
     // ---- kumapie's rules, ported (DeviceFile.kt streams / unmark / newer / age, SeenMarks) ----
 
     private fun streams(mine: JSONObject, theirs: JSONObject): JSONObject {
-        val out = JSONObject(mine.toString())
+        val out = copy(mine)
         fun at(v: Any?) = (v as? String)?.let { runCatching { JSONObject(it).optLong("at") }.getOrNull() } ?: -1L
         val newer = theirs.keys().asSequence().filter { it.startsWith(LAST) && at(theirs.get(it)) > at(mine.opt(it)) }.toList()
         newer.forEach { out.put(it, theirs.getString(it)) }
@@ -220,6 +226,16 @@ class HubStore(
         val seen = strings(out.opt(SEEN) as? JSONArray).toSet()
         val now = seen + all.filterValues { it.first }.keys - all.filterValues { !it.first }.keys
         if (now != seen) out.put(SEEN, JSONArray(now.toList()))
+    }
+
+    /** A shallow copy: the values are shared, so the rules must only put() into it, never change a value in place. */
+    private fun copy(o: JSONObject) = JSONObject().also { n -> for (k in o.keys()) n.put(k, o.get(k)) }
+
+    private fun same(a: JSONObject, b: JSONObject) = a.length() == b.length() && a.keys().asSequence().all { a.get(it) === b.opt(it) }
+
+    private fun devicesChanged(old: JSONObject, new: JSONObject): Boolean {
+        fun bare(o: JSONObject?) = o?.let { JSONObject(it.toString()).apply { remove("made") }.toString() }
+        return old.length() != new.length() || new.keys().asSequence().any { new.get(it) !== old.opt(it) && bare(new.optJSONObject(it)) != bare(old.optJSONObject(it)) }
     }
 
     /** SeenMarks.read: {episode: [1|0, at]}; unreadable = none. */
