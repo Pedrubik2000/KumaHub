@@ -83,6 +83,7 @@ class HubServer(
         }
         log("hub: answering on port ${s.localPort}")
     }
+    @Volatile private var partsLogged = false
 
     /** Closes the port and the request in flight, and waits for the handler to finish (a new hub on the same file must not race it). */
     /** Closes the port at once; [wait] = also wait (up to 5 s) for a running request to end. Pass false on a UI thread. */
@@ -204,6 +205,8 @@ class HubServer(
                     val merged = (merger ?: { r: JSONObject -> store.merge(r) })(req)
                     val t2 = System.nanoTime()
                     val out = merged.toString().toByteArray(Charsets.UTF_8)
+                    // once per process: the size of each part of the answer (what to shrink next); costs one more serialisation
+                    if (!partsLogged) { partsLogged = true; log("hub: answer parts KB · " + merged.keys().asSequence().map { k -> k to merged.opt(k).toString().length / 1024 }.sortedByDescending { it.second }.joinToString { (k, kb) -> "$k $kb" }) }
                     val t3 = System.nanoTime()
                     store.confirm(device!!, secret)
                     fun ms(a: Long, b: Long) = (b - a) / 1_000_000
