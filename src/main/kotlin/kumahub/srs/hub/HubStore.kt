@@ -30,6 +30,8 @@ class HubStore(
 ) {
     companion object {
         const val FORMAT = "kumapie-device-1"
+        /** Answer parts sent whole, versioned as "w:<name>" (left out when the client already holds the current one). */
+        val WHOLE = listOf("known", "personal", "streams", "reviewed")
         private const val LAST = "alone_last_"
         private const val SAVED = "alone_saved"
         private const val SEEN = "alone_seen"
@@ -88,6 +90,7 @@ class HubStore(
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
             log("hub: ${file.name} unreadable ($e); ${if (moved) "kept as ${bad.name}" else "COULD NOT be moved aside"}, starting empty")
         }
+        for (w in WHOLE) if ("w:$w" !in partVer) partVer["w:$w"] = ++verTop // also for a new or reset store
     }
 
     /** The device's standing secret (null = not paired). */
@@ -177,6 +180,10 @@ class HubStore(
 
         for (k in newProgress.keys()) if (newProgress.get(k) !== progress.opt(k)) partVer["p:$k"] = ++verTop
         for (k in cardedNew) partVer["c:$k"] = ++verTop
+        if (!same(newKnown, known)) partVer["w:known"] = ++verTop
+        if (!same(newStreams, streams)) partVer["w:streams"] = ++verTop
+        if (newPersonal.size != personal.size || newPersonal.any { (k, v) -> personal[k] !== v }) partVer["w:personal"] = ++verTop
+        if (added > 0) partVer["w:reviewed"] = ++verTop
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) { arrival += e.getLong("id"); reviewedCache = null }
@@ -191,10 +198,12 @@ class HubStore(
      * (an old client, another hub, a reset store) = every event, as before. Every answer carries `seq` for the next time.
      */
     private fun answer(added: Int, since: JSONObject?) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
-        .put("known", known).put("personal", JSONArray(personal.values.toList())).put("streams", streams)
         .apply {
-            // progress + carded: with since.parts of this epoch, only the parts newer than the client's copy (parts_partial)
+            // progress + carded: with since.parts of this epoch, only the parts newer than the client's copy (parts_partial);
+            // known / personal / streams / reviewed (WHOLE) the same way, left out whole when the client holds the current one
             val have = since?.takeIf { it.optString("epoch") == epoch }?.optJSONObject("parts")
+            fun whole(name: String, value: () -> Any) { if (have == null || (partVer["w:$name"] ?: Long.MAX_VALUE) > have.optLong("w:$name", -1)) put(name, value()) }
+            whole("known") { known }; whole("personal") { JSONArray(personal.values.toList()) }; whole("streams") { streams }
             fun newer(tag: String, all: JSONObject) = if (have == null) all else JSONObject().also { o ->
                 for (k in all.keys()) if ((partVer["$tag:$k"] ?: Long.MAX_VALUE) > have.optLong("$tag:$k", -1)) o.put(k, all.get(k))
             }
@@ -203,7 +212,7 @@ class HubStore(
             put("parts", JSONObject(partVer as Map<*, *>))
             val from = since?.takeIf { it.optString("epoch") == epoch }?.optLong("seq", -1)?.takeIf { it in 0..arrival.size.toLong() }
             if (from == null) put("events", JSONArray(events.values.toList()))
-            else put("events", JSONArray(arrival.subList(from.toInt(), arrival.size).map { events.getValue(it) })).put("partial", true).put("reviewed", reviewed())
+            else { put("events", JSONArray(arrival.subList(from.toInt(), arrival.size).map { events.getValue(it) })).put("partial", true); whole("reviewed") { reviewed() } }
             put("seq", JSONObject().put("epoch", epoch).put("top", arrival.size))
         }
         .apply { if (fsrs.length() > 0) put("fsrs", fsrs); if (devices.length() > 0) put("devices", devices); app?.let { put("app", it) } }

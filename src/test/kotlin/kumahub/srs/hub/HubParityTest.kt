@@ -240,6 +240,7 @@ class HubParityTest {
         assertTrue(a2.getBoolean("parts_partial"))
         assertEquals(listOf("Pixel"), a2.getJSONObject("progress").keys().asSequence().toList())
         assertEquals(0, a2.getJSONObject("carded").length())
+        assertFalse(a2.has("known") || a2.has("streams") || a2.has("personal"), "unchanged whole parts are left out")
         // another epoch, or no parts: everything
         assertEquals(2, h.merge(file("x").put("since", JSONObject().put("epoch", "other").put("parts", have))).getJSONObject("progress").length())
         // versions survive a reload: nothing new = nothing sent
