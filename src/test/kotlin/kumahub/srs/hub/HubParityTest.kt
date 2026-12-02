@@ -245,5 +245,9 @@ class HubParityTest {
         // versions survive a reload: nothing new = nothing sent
         val a3 = HubStore(f, "hub").merge(file("x").put("since", JSONObject().put("epoch", epoch).put("parts", a2.getJSONObject("parts"))))
         assertEquals(0, a3.getJSONObject("progress").length())
+        // a carded entry re-sent with only a newer made (every payload stamps it) is not a new version
+        val a4 = h.merge(file("Tab").put("carded", JSONObject().put("Tab", JSONObject().put("made", 99L).put("keys", JSONArray().put("k"))))
+            .put("since", JSONObject().put("epoch", epoch).put("parts", a2.getJSONObject("parts"))))
+        assertEquals(0, a4.getJSONObject("carded").length())
     }
 }

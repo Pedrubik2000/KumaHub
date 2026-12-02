@@ -174,7 +174,8 @@ class HubStore(
             devicesChanged(devices, newDevices)
 
         for (k in newProgress.keys()) if (newProgress.get(k) !== progress.opt(k)) partVer["p:$k"] = ++verTop
-        for (k in newCarded.keys()) if (newCarded.get(k) !== carded.opt(k)) partVer["c:$k"] = ++verTop
+        // every payload stamps its carded entry with made = now: only a change of the keys is a new version
+        for (k in newCarded.keys()) if (newCarded.get(k) !== carded.opt(k) && bare(newCarded.optJSONObject(k)) != bare(carded.optJSONObject(k))) partVer["c:$k"] = ++verTop
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) arrival += e.getLong("id")
@@ -284,8 +285,9 @@ class HubStore(
 
     private fun same(a: JSONObject, b: JSONObject) = a.length() == b.length() && a.keys().asSequence().all { a.get(it) === b.opt(it) }
 
+    private fun bare(o: JSONObject?) = o?.let { JSONObject(it.toString()).apply { remove("made") }.toString() }
+
     private fun devicesChanged(old: JSONObject, new: JSONObject): Boolean {
-        fun bare(o: JSONObject?) = o?.let { JSONObject(it.toString()).apply { remove("made") }.toString() }
         return old.length() != new.length() || new.keys().asSequence().any { new.get(it) !== old.opt(it) && bare(new.optJSONObject(it)) != bare(old.optJSONObject(it)) }
     }
 

@@ -136,6 +136,7 @@ class PeerSync(
             answer.put(name, full)
         }
         val epoch = answer.optJSONObject("seq")?.optString("epoch") ?: return
+        if (sent != null && epoch == sent.optString("epoch") && answer.optJSONObject("parts")?.toString() == sent.optJSONObject("parts")?.toString()) return // nothing new
         val o = JSONObject().put("hub", hub()).put("epoch", epoch).put("parts", answer.optJSONObject("parts") ?: JSONObject())
             .put("progress", answer.optJSONObject("progress") ?: JSONObject()).put("carded", answer.optJSONObject("carded") ?: JSONObject())
         runCatching {
