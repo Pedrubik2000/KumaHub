@@ -34,7 +34,7 @@ object SyncProtocol {
     private val TRAILING = listOf(
         Regex("""\s*[(\[【「『（][^)\]】」』）]*[)\]】」』）]\s*$"""), // "(light novel)", "【完】", "[raw]"
         Regex("""\s*第?\s*\d+(\.\d+)?\s*[巻卷話章]\s*$"""), // "第1巻", "3巻", "第12話"
-        Regex("""\s*\b(vol|volume|v|ch|chap|chapter|book|part)\.?\s*\d+(\.\d+)?\s*$"""), // "vol. 3", "Chapter 12"
+        Regex("""\s*\b(vol|volume|v|ch|chap|chapter)\.?\s*\d+(\.\d+)?\s*$"""), // "vol. 3", "Chapter 12" ("Part 7" / "Book 2" stay: often different works, e.g. JoJo parts)
     )
     private val NOT_WORD = Regex("""[^\p{L}\p{N}]""")
 
@@ -77,7 +77,7 @@ object SyncProtocol {
         return Places(pick("read"), pick("books"))
     }
 
-    /** A manga place for a part's `read` map. [at] in ms (a seconds stamp is turned into ms). */
+    /** A manga place for a part's `read` map: [vol] = chapter/volume number, [page] 0-based, [at] in ms (a seconds stamp is turned into ms). */
     fun readPlace(vol: Double, page: Int, pages: Int?, at: Long): JSONObject =
         JSONObject().put("vol", vol).put("page", page).apply { pages?.let { put("pages", it) } }.put("at", toMs(at))
 

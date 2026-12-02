@@ -25,6 +25,7 @@ class SyncProtocolTest {
         assertEquals("rezerokarahajimeruisekaiseikatsu", n("Re:Zero kara Hajimeru Isekai Seikatsu (Light Novel) Vol. 5"))
         assertEquals("ひぐらしのなく頃に", n("ひぐらしのなく頃に 第1話"))
         assertEquals("86", n("86")) // a title that is only a number is kept
+        assertEquals(false, n("JoJo Part 7") == n("JoJo Part 8")) // parts are different works
         assertEquals("al:154587", SyncProtocol.itemKey(154587, "whatever"))
         assertEquals("t:sousounofrieren", SyncProtocol.itemKey(null, "Sousou no Frieren Vol.1"))
         assertEquals("t:sousounofrieren", SyncProtocol.itemKey(0, "Sousou no Frieren"))
