@@ -236,7 +236,7 @@ class PeerSync(
                     prefs.put(HUB_APP, reply.optString("app").ifEmpty { null })
                     if (hub != hub()) prefs.put(HUB, hub)
                     prefs.put(SECRET, secret); prefs.put(PENDING_HUB, null); prefs.put(PENDING_SECRET, null)
-                    prefs.put(PAIRED, "true"); prefs.put(NAME, name); openStore().forgetShared()
+                    prefs.put(PAIRED, "true"); prefs.put(NAME, name); openStore().forgetShared(); knownSig = null
                     PairState.Paired(name)
                 }
                 202 -> PairState.Waiting(code(secret))
@@ -312,14 +312,17 @@ class PeerSync(
             val take = pick(incoming, { it.optLong("id", -1) }, { it.optString("key") }, store.revlogIds(), ours)
             if (take.isNotEmpty()) store.take(take)
             // The words kumapie counts as known (an older kumapie without these keys: the list stays as it was).
+            if (answer.has("events") || answer.has("known")) {
+                // always: it also applies a local Jiten delta and refills a list forgotten by a new pairing
+                store.takeShared(answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time") ?: 0, KnownWords.words(answer))
+            }
             // Rebuilding the known + marked lists costs ~0.3 s (18 k words): skip it when nothing they're built from changed since the
-            // last time in this process: same hub epoch and event count, same part versions, known time, FSRS and own marks.
+            // last time in this process: same hub epoch and event count, same part versions, known time, FSRS, shared list and own marks.
             val sig = answer.optJSONObject("seq")?.takeIf { answer.has("parts") }?.let { q ->
                 listOf(hub(), q.optString("epoch"), q.optLong("top"), answer.optJSONObject("parts"), answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time"),
-                    answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG), answer.has("known"), store.myMarks().hashCode()).toString()
+                    answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG), answer.has("known"), store.sharedTime(), store.myMarks().hashCode()).toString()
             }
             if ((answer.has("events") || answer.has("known")) && (sig == null || sig != knownSig)) {
-                store.takeShared(answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time") ?: 0, KnownWords.words(answer))
                 val known = KnownWords.of(answer, store.fsrs, store.sharedWords().takeIf { answer.has("known") })
                 store.replaceKnown(known)
                 store.replaceMarked(KnownWords.marks(answer.optJSONObject("progress"), store.myMarks()))

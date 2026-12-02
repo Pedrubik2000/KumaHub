@@ -366,6 +366,9 @@ class Srs(val db: SqlDb, private val device: String) {
     /** The list kumapie shares as `known.ja.words` (as last taken, or as the last delta left it). */
     fun sharedWords(): Set<String> = column("shared_words", "entry")
 
+    /** When the shared (hub) known list last changed here: it moves on takeShared, a Jiten delta applied, or forgetShared. */
+    fun sharedTime(): String? = meta(SHARED_TIME)
+
     /** The `known.ja` body to send: only while our list differs from the hub's (time, sorted words); else null. */
     fun pendingShared(): Pair<Long, List<String>>? =
         if (meta(SHARED_PENDING) == "1") (meta(SHARED_TIME)?.toLongOrNull() ?: 0) to sharedWords().sorted() else null
