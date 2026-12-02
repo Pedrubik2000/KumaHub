@@ -198,9 +198,16 @@ class HubServer(
                 secrets.isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
                 secret == null -> Reply(403, tr(WRONG_SIG).toByteArray())
                 else -> runCatching {
-                    val out = (merger ?: store::merge)(JSONObject(String(body, Charsets.UTF_8))).toString().toByteArray(Charsets.UTF_8)
+                    val t0 = System.nanoTime()
+                    val req = JSONObject(String(body, Charsets.UTF_8))
+                    val t1 = System.nanoTime()
+                    val merged = (merger ?: store::merge)(req)
+                    val t2 = System.nanoTime()
+                    val out = merged.toString().toByteArray(Charsets.UTF_8)
+                    val t3 = System.nanoTime()
                     store.confirm(device!!, secret)
-                    log("hub: synced $device")
+                    fun ms(a: Long, b: Long) = (b - a) / 1_000_000
+                    log("hub: synced $device · ${body.size / 1024} KB in, ${out.size / 1024} KB out · parse ${ms(t0, t1)}, merge ${ms(t1, t2)}, write ${ms(t2, t3)} ms")
                     Reply(200, out, PeerSync.sign(secret, out))
                 }.getOrElse { Reply(422, (it.message ?: it.toString()).toByteArray()) }
             }
