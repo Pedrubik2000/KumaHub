@@ -3,13 +3,20 @@
 Shared Kotlin/JVM library for kumapie, kumahon and Hoshi Reader (debug fork). Each app adds this repo as a
 git submodule and includes it as the Gradle module `:kumahub`.
 
-## What is in it (step 1)
+## What is in it (steps 1-2)
 
 - `kumahub.jiten`: the Kotlin port of Jiten's Japanese splitter (parser, analyser, deconjugator), plus
   `SudachiSystem` (Sudachi system dictionaries loaded once per path). Resources in `src/main/resources/jiten/`.
 - `kumahub.srs.Fsrs6`: the FSRS-6 scheduler.
+- `kumahub.srs.Srs`: the review store (cards, revlog, exposures, outbox, known-word layers) over the `SqlDb`
+  interface; `JdbcSqlDb` is its java.sql implementation (the app brings the sqlite-jdbc driver).
+- `kumahub.srs` known words: `WordKey` (sync keys), `KnownWords`, `AnkiKnown` (kuma3 layer), `JitenKnown` /
+  `KnownImport` / `importJiten` (Jiten layer).
+- `kumahub.srs.PeerSync`: the device-sync client (`kumapie-device-1`: /pair, HMAC-signed /sync), with `PeerPrefs` /
+  `FilePeerPrefs` (pairing storage), `HubScan` (finds a hub on the LAN) and `SyncGate` (coalesces sync requests).
+- `kumahub.srs.hub`: the sync hub, `HubServer` (HTTP side) and `HubStore` (merged state in one JSON file).
 
-Next steps add the review store, the device-sync protocol, hub and client.
+Next steps: the pairing fixes and the additive protocol changes (app, reading progress).
 
 ## Use it in an app
 
