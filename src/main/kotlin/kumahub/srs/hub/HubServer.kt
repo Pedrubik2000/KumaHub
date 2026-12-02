@@ -26,6 +26,16 @@ class HubServer(
     private val log: (String) -> Unit = {},
     private val deadlineMs: Long = DEADLINE_MS,
     private val perMiBMs: Long = 1_000L,
+    /** kumapie's own refusals: asked first for every request (path in); a [Reply] answers it as is (409 "this device syncs with its PC", "busy playing"). */
+    private val gate: (String) -> Reply? = { null },
+    /** `/setup` (kumapie's settings bundle): null = 404 and `setup:false` in /pair. Gets the device, every secret it may sign with, X-Sig and the body. */
+    private val setup: ((device: String?, secrets: List<String>, sig: String?, body: ByteArray) -> Reply)? = null,
+    /** Turns the fixed English refusal texts (403, 409 but never [TWO], which clients compare) into the app's language. */
+    private val tr: (String) -> String = { it },
+    /** Called after anything that changes [waiting] or [conflicted] (a /pair, [allow], [deny], [dismiss]): the app refreshes its prompt. */
+    private val onChange: () -> Unit = {},
+    /** What /sync does with a request; null = [HubStore.merge]. kumapie merges into its own state around it and answers with the store's reply. */
+    private val merger: ((JSONObject) -> JSONObject)? = null,
 ) {
     companion object {
         const val PORT = 47823
@@ -45,12 +55,12 @@ class HubServer(
         private const val WRONG_SIG = "Wrong signature: pair the devices again."
     }
 
-    class Asking(val device: String, val secret: String, val pub: String) {
+    /** [code] = the 4 digits both screens show (with [setup] it also covers [pub]). */
+    class Asking(val device: String, val secret: String, val pub: String, val code: String = PeerSync.code(secret)) {
         @Volatile var seen = 0L
-        val code get() = PeerSync.code(secret)
     }
 
-    private class Answer(val status: Int, val body: ByteArray, val sig: String? = null)
+    class Reply(val status: Int, val body: ByteArray, val sig: String? = null)
 
     private val asking = ArrayList<Asking>()
     private val conflicts = HashMap<String, Long>()
@@ -88,9 +98,15 @@ class HubServer(
         // the file write is outside the lock: the UI polls [waiting] and must not wait for a merge
         val a = synchronized(asking) { asking.firstOrNull { it.device == device }?.also { asking.remove(it) } }
         a?.let { store.addPeer(it.device, it.secret) }
+        onChange()
     }
 
-    fun deny(device: String) { synchronized(asking) { asking.removeAll { it.device == device } } }
+    fun deny(device: String) { synchronized(asking) { asking.removeAll { it.device == device } }; onChange() }
+
+    /** Devices that asked at the same time under one name and were refused (kept 10 min, or until [dismiss]). */
+    fun conflicted(now: Long = System.currentTimeMillis()): Set<String> = synchronized(asking) { conflicts.filterValues { now - it <= CONFLICT_MS }.keys.toSet() }
+
+    fun dismiss(device: String) { synchronized(asking) { conflicts.remove(device) }; onChange() }
 
     // ---- HTTP ----
 
@@ -112,14 +128,16 @@ class HubServer(
                 if (headers.size >= MAX_HEADERS) throw HttpError(431)
                 headers[h.substringBefore(':').trim().lowercase()] = h.substringAfter(':').trim()
             }
+            val gated = gate(path)
             val length = headers["content-length"]?.toLongOrNull() ?: 0L
             if (length in 1..MAX_BODY) deadline += (length shr 20) * perMiBMs * 1_000_000 // a big sync on slow Wi-Fi is not cut
             when {
-                length < 0 -> Answer(400, ByteArray(0))
-                length > MAX_BODY -> Answer(413, ByteArray(0))
-                path == "/pair" && length > MAX_PAIR_BODY -> Answer(413, ByteArray(0))
+                gated != null -> gated
+                length < 0 -> Reply(400, ByteArray(0))
+                length > MAX_BODY -> Reply(413, ByteArray(0))
+                path == "/pair" && length > MAX_PAIR_BODY -> Reply(413, ByteArray(0))
                 // an unknown device is refused before its body is read (nothing allocated for a stranger)
-                path == "/sync" && store.secretsOf(headers["x-device"]).isEmpty() -> Answer(403, NOT_PAIRED.toByteArray())
+                path == "/sync" && store.secretsOf(headers["x-device"]).isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
                 else -> {
                     val body = ByteArray(length.toInt())
                     var n = 0
@@ -131,7 +149,7 @@ class HubServer(
                     answer(path, headers["x-device"], headers["x-sig"], body)
                 }
             }
-        } catch (e: HttpError) { Answer(e.status, ByteArray(0)) }
+        } catch (e: HttpError) { Reply(e.status, ByteArray(0)) }
         val out = c.getOutputStream()
         out.write(("HTTP/1.1 ${a.status} X\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${a.body.size}\r\n" +
             (a.sig?.let { "X-Sig: $it\r\n" } ?: "") + "Connection: close\r\n\r\n").toByteArray())
@@ -166,47 +184,51 @@ class HubServer(
         return b.toString(Charsets.UTF_8)
     }
 
-    private fun answer(path: String, device: String?, sig: String?, body: ByteArray): Answer = when (path) {
+    private fun answer(path: String, device: String?, sig: String?, body: ByteArray): Reply = when (path) {
         "/pair" -> JSONObject(String(body, Charsets.UTF_8)).let { pair(it.getString("device"), it.getString("secret"), it.optString("pub")) }
         "/sync" -> {
             val secrets = store.secretsOf(device)
             // a re-paired device may sign with its new secret (which then replaces the old) or still with the old one (pairing fix 3)
             val secret = secrets.firstOrNull { PeerSync.verify(it, body, sig) }
             when {
-                secrets.isEmpty() -> Answer(403, NOT_PAIRED.toByteArray())
-                secret == null -> Answer(403, WRONG_SIG.toByteArray())
+                secrets.isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
+                secret == null -> Reply(403, tr(WRONG_SIG).toByteArray())
                 else -> runCatching {
-                    val out = store.merge(JSONObject(String(body, Charsets.UTF_8))).toString().toByteArray(Charsets.UTF_8)
+                    val out = (merger ?: store::merge)(JSONObject(String(body, Charsets.UTF_8))).toString().toByteArray(Charsets.UTF_8)
                     store.confirm(device!!, secret)
                     log("hub: synced $device")
-                    Answer(200, out, PeerSync.sign(secret, out))
-                }.getOrElse { Answer(422, (it.message ?: it.toString()).toByteArray()) }
+                    Reply(200, out, PeerSync.sign(secret, out))
+                }.getOrElse { Reply(422, (it.message ?: it.toString()).toByteArray()) }
             }
         }
-        else -> Answer(404, ByteArray(0))
+        "/setup" -> setup?.invoke(device, store.secretsOf(device), sig, body) ?: Reply(404, ByteArray(0))
+        else -> Reply(404, ByteArray(0))
     }
 
-    /** kumapie's `requested` (DeviceSync.kt:247). The code shown is the secret's alone: with `setup:false` the asker shows that one. */
-    private fun pair(who: String, secret: String, pub: String, now: Long = System.currentTimeMillis()): Answer {
+    /** kumapie's `requested`. The code shown is the secret's alone; with [setup] it also covers the asker's `pub` (the asker shows that one when `setup:true`). */
+    fun pair(who: String, secret: String, pub: String, now: Long = System.currentTimeMillis()): Reply = pairing(who, secret, pub, now).also { onChange() }
+
+    private fun pairing(who: String, secret: String, pub: String, now: Long): Reply {
         // the hub's own name is public: nobody may pair as the hub (kumahon's own pairing is made locally, never over HTTP)
-        if (who == store.hubName) return Answer(403, "That name is this hub's.".toByteArray())
-        if (who.length > MAX_DEVICE) return Answer(400, "Device name too long.".toByteArray())
-        val reply = JSONObject().put("device", store.hubName).put("setup", false).apply { store.app?.let { put("app", it) } }
+        if (who == store.hubName) return Reply(403, tr("That name is this hub's.").toByteArray())
+        if (who.length > MAX_DEVICE) return Reply(400, "Device name too long.".toByteArray())
+        val reply = JSONObject().put("device", store.hubName).put("setup", setup != null).apply { store.app?.let { put("app", it) } }
             .put("caps", org.json.JSONArray(kumahub.srs.SyncProtocol.CAPS)).toString().toByteArray()
-        if (secret in store.secretsOf(who)) return Answer(200, reply)
+        if (secret in store.secretsOf(who)) return Reply(200, reply)
         val ask = synchronized(asking) {
             asking.removeAll { now - it.seen > DEAD_MS }
             if (conflicts[who]?.let { now - it > CONFLICT_MS } == true) conflicts.remove(who)
-            if (who in conflicts) return Answer(409, TWO.toByteArray())
+            if (who in conflicts) return Reply(409, TWO.toByteArray())
             val old = asking.firstOrNull { it.device == who }
-            if (old == null && asking.size >= MAX_ASKING) return Answer(409, "Too many devices asking: try again in a minute.".toByteArray())
+            if (old == null && asking.size >= MAX_ASKING) return Reply(409, tr("Too many devices asking: try again in a minute.").toByteArray())
+            val code = if (setup != null) PeerSync.code(secret, pub) else PeerSync.code(secret)
             if (old != null && (old.secret != secret || old.pub != pub)) {
                 asking.remove(old)
-                if (now - old.seen <= STALE_MS || PeerSync.code(secret) == old.code) { conflicts[who] = now; return Answer(409, TWO.toByteArray()) }
+                if (now - old.seen <= STALE_MS || code == old.code) { conflicts[who] = now; return Reply(409, TWO.toByteArray()) }
             }
-            (asking.firstOrNull { it.device == who } ?: Asking(who, secret, pub).also { asking.add(it) }).also { it.seen = now }
+            (asking.firstOrNull { it.device == who } ?: Asking(who, secret, pub, code).also { asking.add(it) }).also { it.seen = now }
         }
         onPairRequest(ask.device, ask.code) // may allow() at once (the app's own pairing): then this very poll is a 200
-        return Answer(if (secret in store.secretsOf(who)) 200 else 202, reply)
+        return Reply(if (secret in store.secretsOf(who)) 200 else 202, reply)
     }
 }

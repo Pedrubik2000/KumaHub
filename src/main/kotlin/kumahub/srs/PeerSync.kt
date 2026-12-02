@@ -52,7 +52,7 @@ class PeerSync(
         // ---- pure parts (unit tested) ----
 
         /** The 4 digits the user sees on both devices: HMAC("pair") of the secret mod 10000. */
-        fun code(secret: String): String = BigInteger(1, mac(secret, "pair".toByteArray())).mod(BigInteger.valueOf(10_000)).toString().padStart(4, '0')
+        fun code(secret: String, pub: String = ""): String = BigInteger(1, mac(secret, "pair".toByteArray() + pub.toByteArray())).mod(BigInteger.valueOf(10_000)).toString().padStart(4, '0')
 
         /** Lowercase hex HMAC-SHA256 of [body], the key being the secret's UTF-8 bytes. */
         fun sign(secret: String, body: ByteArray): String = mac(secret, body).joinToString("") { "%02x".format(it) }
