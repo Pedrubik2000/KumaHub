@@ -54,6 +54,10 @@ class HubStore(
     private var fsrs = JSONObject()
     private var devices = JSONObject()
     private val personal = LinkedHashMap<Pair<String, String>, JSONObject>()
+    // A version per progress part ("p:<device>") and carded entry ("c:<device>"), raised when that part changes: a client sending
+    // the versions it holds (since.parts, same epoch) gets only the newer parts.
+    private val partVer = HashMap<String, Long>()
+    private var verTop = 0L
 
     init {
         if (file.isFile) try {
@@ -69,12 +73,16 @@ class HubStore(
             o.optJSONObject("devices")?.let { devices = it }
             o.optJSONArray("personal")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { personal[it.getString("lang") to it.getString("text")] = it } }
             o.optString("epoch").ifEmpty { null }?.let { epoch = it }
+            o.optJSONObject("partVer")?.let { v -> for (k in v.keys()) partVer[k] = v.getLong(k) }
+            verTop = partVer.values.maxOrNull() ?: 0L
+            for (k in progress.keys()) if ("p:$k" !in partVer) partVer["p:$k"] = ++verTop
+            for (k in carded.keys()) if ("c:$k" !in partVer) partVer["c:$k"] = ++verTop
             val known = HashSet<Long>()
             o.optJSONArray("arrival")?.let { a -> for (i in 0 until a.length()) a.getLong(i).takeIf { it in events && known.add(it) }?.let { arrival += it } }
             events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } } // a store from before arrival: by id order
         } catch (e: Exception) {
             // never overwrite what we could not read: set it aside, start empty
-            peers.clear(); pending.clear(); events.clear(); personal.clear(); arrival.clear(); epoch = newEpoch()
+            peers.clear(); pending.clear(); events.clear(); personal.clear(); arrival.clear(); partVer.clear(); verTop = 0; epoch = newEpoch()
             progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
             val bad = File(file.absoluteFile.parentFile, file.name + ".bad-" + System.currentTimeMillis())
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
@@ -165,6 +173,8 @@ class HubStore(
             !same(newStreams, streams) || !same(newFsrs, fsrs) || newPersonal.any { (k, v) -> personal[k] !== v } ||
             devicesChanged(devices, newDevices)
 
+        for (k in newProgress.keys()) if (newProgress.get(k) !== progress.opt(k)) partVer["p:$k"] = ++verTop
+        for (k in newCarded.keys()) if (newCarded.get(k) !== carded.opt(k)) partVer["c:$k"] = ++verTop
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) arrival += e.getLong("id")
@@ -179,14 +189,21 @@ class HubStore(
      * (an old client, another hub, a reset store) = every event, as before. Every answer carries `seq` for the next time.
      */
     private fun answer(added: Int, since: JSONObject?) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
-        .put("progress", progress).put("known", known).put("personal", JSONArray(personal.values.toList())).put("streams", streams)
+        .put("known", known).put("personal", JSONArray(personal.values.toList())).put("streams", streams)
         .apply {
+            // progress + carded: with since.parts of this epoch, only the parts newer than the client's copy (parts_partial)
+            val have = since?.takeIf { it.optString("epoch") == epoch }?.optJSONObject("parts")
+            fun newer(tag: String, all: JSONObject) = if (have == null) all else JSONObject().also { o ->
+                for (k in all.keys()) if ((partVer["$tag:$k"] ?: Long.MAX_VALUE) > have.optLong("$tag:$k", -1)) o.put(k, all.get(k))
+            }
+            put("progress", newer("p", progress)); put("carded", newer("c", carded))
+            if (have != null) put("parts_partial", true)
+            put("parts", JSONObject(partVer as Map<*, *>))
             val from = since?.takeIf { it.optString("epoch") == epoch }?.optLong("seq", -1)?.takeIf { it in 0..arrival.size.toLong() }
             if (from == null) put("events", JSONArray(events.values.toList()))
             else put("events", JSONArray(arrival.subList(from.toInt(), arrival.size).map { events.getValue(it) })).put("partial", true).put("reviewed", reviewed())
             put("seq", JSONObject().put("epoch", epoch).put("top", arrival.size))
         }
-        .put("carded", carded)
         .apply { if (fsrs.length() > 0) put("fsrs", fsrs); if (devices.length() > 0) put("devices", devices); app?.let { put("app", it) } }
         .put("caps", JSONArray(SyncProtocol.CAPS))
         .put("moved", JSONArray().put(JSONObject().put("what", "Review events").put("add", added).put("change", 0).put("keep", events.size - added)))
@@ -195,7 +212,7 @@ class HubStore(
         val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("pending", JSONObject(pending as Map<*, *>))
             .put("progress", progress).put("known", known).put("carded", carded).put("streams", streams).put("fsrs", fsrs).put("devices", devices)
             .put("personal", JSONArray(personal.values.toList())).put("events", JSONArray(events.values.toList()))
-            .put("epoch", epoch).put("arrival", JSONArray(arrival))
+            .put("epoch", epoch).put("arrival", JSONArray(arrival)).put("partVer", JSONObject(partVer as Map<*, *>))
         file.absoluteFile.parentFile?.mkdirs()
         val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
         tmp.writeText(o.toString(), Charsets.UTF_8)

@@ -78,7 +78,10 @@ class ProtocolHubTest {
         assertEquals("Galaxy Tab S7+", dev.getString("label")) // display name travels; the part stays keyed by deviceName()
         assertEquals("kumahon", prefs[PeerSync.HUB_APP])
         assertTrue(prefs[PeerSync.SINCE].orEmpty().let { it.contains("\"seq\"") && it.contains("\"keys\"") }, "seq and the key-set fingerprint are kept")
+        p.partsCache = File(dir, "parts-cache.json")
         assertTrue(p.sync(), p.status()) // the second sync sends since and takes a partial answer
+        assertTrue(p.sync(), p.status()) // the third sends its part versions too
+        assertTrue(org.json.JSONObject(File(dir, "parts-cache.json").readText()).getJSONObject("progress").has(p.deviceName()), "the cache holds full parts")
 
         // another app on the same hub: no cards; an old hub (no app): no cards either
         val (hoshi, _) = peer("Tab", h, SyncProtocol.HOSHI)

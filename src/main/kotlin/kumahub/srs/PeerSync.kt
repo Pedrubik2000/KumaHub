@@ -126,6 +126,26 @@ class PeerSync(
         data class Failed(val why: String) : PairState
     }
 
+    /** A `parts_partial` answer holds only the changed progress / carded parts: fill in the rest from [sent] (the cache we told the hub
+     *  we have), so everything below sees full parts; then keep this answer's full parts + versions for the next sync. */
+    private fun fullParts(answer: JSONObject, sent: JSONObject?, file: java.io.File) {
+        if (answer.optBoolean("parts_partial") && sent != null) for (name in listOf("progress", "carded")) {
+            val full = JSONObject(); val old = sent.optJSONObject(name) ?: JSONObject(); val new = answer.optJSONObject(name) ?: JSONObject()
+            for (k in old.keys()) full.put(k, old.get(k))
+            for (k in new.keys()) full.put(k, new.get(k))
+            answer.put(name, full)
+        }
+        val epoch = answer.optJSONObject("seq")?.optString("epoch") ?: return
+        val o = JSONObject().put("hub", hub()).put("epoch", epoch).put("parts", answer.optJSONObject("parts") ?: JSONObject())
+            .put("progress", answer.optJSONObject("progress") ?: JSONObject()).put("carded", answer.optJSONObject("carded") ?: JSONObject())
+        runCatching {
+            file.absoluteFile.parentFile?.mkdirs()
+            val tmp = java.io.File(file.absoluteFile.parentFile, file.name + ".tmp")
+            tmp.writeText(o.toString(), Charsets.UTF_8)
+            java.nio.file.Files.move(tmp.toPath(), file.absoluteFile.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }.onFailure { file.delete() } // no cache = full parts next time, never a stale one
+    }
+
     // ---- settings ----
 
     /** This install's name on kumapie ("kumahon Pixel 8a"): chosen once, then kept, so another kumahon never takes this one's pairing. */
@@ -145,6 +165,9 @@ class PeerSync(
     /** The name people see for this device ("Galaxy Tab S7+", from Android's Settings.Global "device_name"); display only,
      *  never the pairing identity ([deviceName] stays). Null = not sent. */
     @Volatile var label: String? = null
+
+    /** Where to keep the hub's last progress + carded parts (an app file); then the hub sends only the parts that changed. Null = full answers. */
+    @Volatile var partsCache: java.io.File? = null
 
     /** The standing hub's app, as it last answered (null = it sent none). */
     fun hubApp(): String? = prefs.get(HUB_APP)?.ifBlank { null }
@@ -250,8 +273,16 @@ class PeerSync(
             // of other devices too, so a changed key set sends no since (one full answer)
             val keySet = keys.values.toSortedSet().hashCode()
             val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
+            val cache = partsCache?.takeIf { it.isFile }?.let { f -> runCatching { JSONObject(f.readText(Charsets.UTF_8)) }.getOrNull() }?.takeIf { it.optString("hub") == hub() }
+            val epoch = since?.optString("epoch") ?: cache?.optString("epoch")
+            val sent = cache?.takeIf { it.optString("epoch") == epoch }
             val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
-                .apply { since?.let { put("since", JSONObject().put("epoch", it.optString("epoch")).put("seq", it.optLong("seq"))) } }
+                .apply {
+                    if (epoch != null) put("since", JSONObject().put("epoch", epoch).apply {
+                        since?.let { put("seq", it.optLong("seq")) }
+                        sent?.optJSONObject("parts")?.let { put("parts", it) }
+                    })
+                }
                 .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
                 .put("events", events).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
                 .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
@@ -265,6 +296,7 @@ class PeerSync(
             if (a.status != 200) error(String(a.body).ifBlank { "kumapie answered ${a.status}" })
             check(verify(secret, a.body, a.sig)) { "wrong signature from kumapie: pair again" }
             val answer = JSONObject(String(a.body))
+            partsCache?.let { f -> fullParts(answer, sent, f) }
             prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
             // kumapie's FSRS parameters, as its own devices take them (DeviceFiles.takeFsrs): same revlog, same schedule.
             answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }

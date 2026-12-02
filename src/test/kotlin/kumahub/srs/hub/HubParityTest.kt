@@ -229,4 +229,21 @@ class HubParityTest {
         assertEquals(4, h.merge(file("Tab").put("since", JSONObject().put("epoch", "other").put("seq", 4))).getJSONArray("events").length())
         assertEquals(4, h.merge(file("Tab").put("since", JSONObject().put("epoch", seq.getString("epoch")).put("seq", 99))).getJSONArray("events").length())
     }
+    @Test fun aClientWithPartVersionsGetsOnlyTheChangedProgressAndCardedParts() {
+        val f = File(dir, "parts.json")
+        val h = HubStore(f, "hub")
+        fun part(at: Long) = JSONObject().put("watch", JSONObject().put("x", JSONObject().put("pos", 1.0).put("at", at)))
+        val a1 = h.merge(file("Tab").put("progress", JSONObject().put("Tab", part(10))).put("carded", JSONObject().put("Tab", JSONObject().put("made", 1L).put("keys", JSONArray().put("k")))))
+        assertFalse(a1.optBoolean("parts_partial"))
+        val have = a1.getJSONObject("parts"); val epoch = a1.getJSONObject("seq").getString("epoch")
+        val a2 = h.merge(file("Pixel").put("progress", JSONObject().put("Pixel", part(20))).put("since", JSONObject().put("epoch", epoch).put("parts", have)))
+        assertTrue(a2.getBoolean("parts_partial"))
+        assertEquals(listOf("Pixel"), a2.getJSONObject("progress").keys().asSequence().toList())
+        assertEquals(0, a2.getJSONObject("carded").length())
+        // another epoch, or no parts: everything
+        assertEquals(2, h.merge(file("x").put("since", JSONObject().put("epoch", "other").put("parts", have))).getJSONObject("progress").length())
+        // versions survive a reload: nothing new = nothing sent
+        val a3 = HubStore(f, "hub").merge(file("x").put("since", JSONObject().put("epoch", epoch).put("parts", a2.getJSONObject("parts"))))
+        assertEquals(0, a3.getJSONObject("progress").length())
+    }
 }
