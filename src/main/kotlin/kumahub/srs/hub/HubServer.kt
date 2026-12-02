@@ -103,8 +103,11 @@ class HubServer(
 
     fun deny(device: String) { synchronized(asking) { asking.removeAll { it.device == device } }; onChange() }
 
-    /** Devices that asked at the same time under one name and were refused (kept 10 min, or until [dismiss]). */
-    fun conflicted(now: Long = System.currentTimeMillis()): Set<String> = synchronized(asking) { conflicts.filterValues { now - it <= CONFLICT_MS }.keys.toSet() }
+    /** Devices that asked at the same time under one name and were refused (kept until [dismiss] or 10 min, the latter when [now] is given). */
+    fun conflicted(now: Long? = null): Set<String> = synchronized(asking) { conflicts.filterValues { now == null || now - it <= CONFLICT_MS }.keys.toSet() }
+
+    /** Every request not yet allowed, denied or dropped (the app's prompt filters by [Asking.seen] itself). */
+    fun asked(): List<Asking> = synchronized(asking) { asking.toList() }
 
     fun dismiss(device: String) { synchronized(asking) { conflicts.remove(device) }; onChange() }
 

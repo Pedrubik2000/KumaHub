@@ -102,7 +102,7 @@ class HubHooksTest {
         val t = 1_000_000L
         assertEquals(202, s.pair("Tab", "a", "A", t).status)
         assertEquals(409, s.pair("Tab", "b", "B", t + 5_000).status)
-        assertEquals(setOf("Tab"), s.conflicted(t + 6_000))
+        assertEquals(setOf("Tab"), s.conflicted(t + 6_000)); assertEquals(setOf("Tab"), s.conflicted())
         assertEquals(409, s.pair("Tab", "c", "C", t + 7_000).status)
         s.dismiss("Tab")
         assertTrue(s.conflicted(t + 8_000).isEmpty())
