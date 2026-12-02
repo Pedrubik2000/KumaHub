@@ -146,7 +146,7 @@ class PeerSync(
     /** Whether this client may send `cards` to the standing hub (only to a hub of its own app). */
     fun sendsCards(): Boolean = SyncProtocol.sendsCards(hubApp(), app)
 
-    fun setHub(address: String) = prefs.put(HUB, address.trim())
+    fun setHub(address: String) { prefs.put(HUB, address.trim()); prefs.put(HUB_APP, null) } // the next /pair or /sync answer says which app it is
 
     fun paired(): Boolean = prefs.get(PAIRED) == "true"
 

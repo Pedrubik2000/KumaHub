@@ -28,6 +28,7 @@ class SyncProtocolTest {
         assertEquals("al:154587", SyncProtocol.itemKey(154587, "whatever"))
         assertEquals("t:sousounofrieren", SyncProtocol.itemKey(null, "Sousou no Frieren Vol.1"))
         assertEquals("t:sousounofrieren", SyncProtocol.itemKey(0, "Sousou no Frieren"))
+        assertEquals(null, SyncProtocol.itemKey(null, "!!!"))
     }
 
     @Test fun namesAndTheCardsRule() {

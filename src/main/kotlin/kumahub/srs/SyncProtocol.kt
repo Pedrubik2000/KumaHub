@@ -28,7 +28,8 @@ object SyncProtocol {
     fun toMs(at: Long): Long = if (at in 1 until 100_000_000_000L) at * 1000 else at
 
     /** The item a place belongs to: `al:<AniList id>` when known, else `t:<normalised title>` (jefe's decision 3). */
-    fun itemKey(anilistId: Long?, title: String): String = if (anilistId != null && anilistId > 0) "al:$anilistId" else "t:${normaliseTitle(title)}"
+    /** null when there's no id and the title has no letters or digits: such items get no shared place (all would collide on "t:"). */
+    fun itemKey(anilistId: Long?, title: String): String? = if (anilistId != null && anilistId > 0) "al:$anilistId" else normaliseTitle(title).ifEmpty { null }?.let { "t:$it" }
 
     private val TRAILING = listOf(
         Regex("""\s*[(\[【「『（][^)\]】」』）]*[)\]】」』）]\s*$"""), // "(light novel)", "【完】", "[raw]"
