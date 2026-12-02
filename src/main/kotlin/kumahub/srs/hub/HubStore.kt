@@ -146,8 +146,8 @@ class HubStore(
         val newFsrs = JSONObject(fsrs.toString())
         req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.let { newFsrs.put(l, it) } }
         val newDevices = JSONObject(devices.toString())
-        if (listOf("model", "media", "app", "caps").any(req::has)) // per device: what it is and what it understands (protocol 1, 5)
-            newDevices.put(from, JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("app", req.opt("app")).put("caps", req.opt("caps")).put("made", req.optLong("made")))
+        if (listOf("model", "media", "app", "caps", "label").any(req::has)) // per device: what it is and what it understands (protocol 1, 5)
+            newDevices.put(from, JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("app", req.opt("app")).put("caps", req.opt("caps")).put("label", req.opt("label")).put("made", req.optLong("made")))
         val added = newEvents.size - events.size
 
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices

@@ -140,6 +140,10 @@ class PeerSync(
     /** This device's reading places for its progress part: manga (`read`) and novels (`books`), itemKey -> place ([SyncProtocol.readPlace] / [SyncProtocol.bookPlace]). Called once per [sync]. */
     @Volatile var places: (() -> Pair<Map<String, JSONObject>, Map<String, JSONObject>>)? = null
 
+    /** The name people see for this device ("Galaxy Tab S7+", from Android's Settings.Global "device_name"); display only,
+     *  never the pairing identity ([deviceName] stays). Null = not sent. */
+    @Volatile var label: String? = null
+
     /** The standing hub's app, as it last answered (null = it sent none). */
     fun hubApp(): String? = prefs.get(HUB_APP)?.ifBlank { null }
 
@@ -241,7 +245,7 @@ class PeerSync(
             // no "cards": card content never leaves kumahon, only rating events and card keys (Pedro 2026-11-26)
             val (read, books) = places?.invoke() ?: (emptyMap<String, JSONObject>() to emptyMap())
             val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
-                .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS))
+                .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
                 .put("events", events).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
                 .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
                 .toString().toByteArray(Charsets.UTF_8)

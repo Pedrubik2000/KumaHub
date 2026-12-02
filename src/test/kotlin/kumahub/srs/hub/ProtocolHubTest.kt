@@ -66,6 +66,7 @@ class ProtocolHubTest {
         val h = hub("kumahon")
         val (p, prefs) = peer("Tab", h, SyncProtocol.KUMAHON)
         p.places = { mapOf("al:1" to SyncProtocol.readPlace(3.0, 12, 180, 1_700_000_000_000L)) to mapOf("t:x" to SyncProtocol.bookPlace(5_000, 90_000, 1_700_000_000_000L)) }
+        p.label = "Galaxy Tab S7+"
         assertTrue(p.pair() is PeerSync.PairState.Paired)
         assertEquals("kumahon", p.hubApp()); assertTrue(p.sendsCards())
         assertTrue(p.sync(), p.status())
@@ -74,6 +75,7 @@ class ProtocolHubTest {
         assertEquals(90_000, part.getJSONObject("books").getJSONObject("t:x").getInt("len"))
         val dev = h.store.merge(file("x")).getJSONObject("devices").getJSONObject(p.deviceName())
         assertEquals("kumahon", dev.getString("app")); assertEquals(SyncProtocol.CAPS, dev.getJSONArray("caps").toList())
+        assertEquals("Galaxy Tab S7+", dev.getString("label")) // display name travels; the part stays keyed by deviceName()
         assertEquals("kumahon", prefs[PeerSync.HUB_APP])
 
         // another app on the same hub: no cards; an old hub (no app): no cards either
