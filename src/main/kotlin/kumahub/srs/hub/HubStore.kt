@@ -118,7 +118,7 @@ class HubStore(
         }
         val newCarded = JSONObject(carded.toString())
         req.optJSONObject("carded")?.let { t ->
-            // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file). The hub's own name is NOT skipped (unlike
+            // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file). The hub's own name is NOT skipped (unlike kumapie: this hub keeps no local copy of its device's data).
             for (d in t.keys()) { val c = t.getJSONObject(d); if (c.optLong("made") > (newCarded.optJSONObject(d)?.optLong("made", -1) ?: -1L)) newCarded.put(d, c) }
         }
         val newPersonal = LinkedHashMap(personal)
@@ -139,7 +139,7 @@ class HubStore(
                     .put("ease", e.getInt("ease")).put("device", e.optString("device"))
             }
         }
-        // FSRS parameters per language: the LAST a peer sent, not the newest (kumapie's fsrs has no time; a kumapie device carries the
+        // FSRS parameters per language: the LAST a peer sent, not the newest (kumapie's fsrs has no time; a kumapie device carries the PC-fitted ones).
         val newFsrs = JSONObject(fsrs.toString())
         req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.let { newFsrs.put(l, it) } }
         val newDevices = JSONObject(devices.toString())
