@@ -71,7 +71,10 @@ class Srs(val db: SqlDb, private val device: String) {
         "SELECT COUNT(*) FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND IFNULL(due, 0) <= CAST(? AS INTEGER)" +
             if (withMedia) " AND fields LIKE '%[audio:%' AND fields LIKE '%<img%'" else "", arrayOf("$time")) { it.int(0) }.first()
 
-    /** Called after a [rate] or an [undo] has committed (kumapie: schedule a device sync). */
+    /**
+     * Called after a [rate] or an [undo] ends its own transaction (kumapie: schedule a device sync). Inside a caller's
+     * outer `db.tx` that is BEFORE the commit, and the work may still roll back: only schedule work here, never read or send rows.
+     */
     @Volatile var onRated: (() -> Unit)? = null
 
     /** Drops the cached [fsrs], so the next use reads `params` / `retention` from `meta` again (after writing `meta` through [db]). */
