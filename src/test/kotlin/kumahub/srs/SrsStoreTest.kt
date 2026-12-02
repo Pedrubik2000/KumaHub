@@ -96,4 +96,43 @@ class SrsStoreTest {
         assertEquals(emptyList<Srs.Card>(), s.cardsById(listOf(b.id)) + s.cardsWith("猫"))
         assertEquals(false, s.stamps().any { it.first == b.id })
     }
+
+    @Test fun kumapieApi() {
+        val s = store("kumapie", "phone")
+        val a = mine(s, 1_000L)
+        val media = s.addCard("猫", "s", "m", null, null, null, JSONObject().put("Audio", "[audio:x.mp3]").put("Picture", "<img src=x.webp>").toString(), now = 2_000L)
+        val gone = s.addCard("猫", "s", "m", null, null, null, now = 500L)
+        s.updateCard(gone.id, gone.word, gone.sentence, gone.meaning, gone.fields, Srs.DELETED, now = 3_000L)
+
+        // cards(null) = cards() = every live card
+        assertEquals(s.cards(), s.cards(null))
+        assertEquals(setOf(a.id, media.id), s.cards(null).map { it.id }.toSet())
+
+        // cardId: exact word, live, lowest id (the deleted 猫 has a lower id)
+        assertEquals(media.id, s.cardId("猫"))
+        assertEquals(a.id, s.cardId("魔法[まほう]"))
+        assertNull(s.cardId("魔法"))
+
+        // dueCount: never-rated count as due; withMedia keeps only cards with audio and picture
+        assertEquals(2, s.dueCount(0L))
+        assertEquals(1, s.dueCount(0L, withMedia = true))
+        var rated = 0
+        s.onRated = { rated++ }
+        s.rate(media.id, 3, now = 4_000L)
+        assertEquals(1, rated)
+        assertEquals(0, s.dueCount(5_000L, withMedia = true))
+        assertEquals(1, s.dueCount(s.card(media.id)!!.due!!, withMedia = true))
+        s.undo(media.id, now = 6_000L)
+        assertEquals(2, rated)
+        s.onRated = { error("callback failed") }
+        s.rate(a.id, 3, now = 7_000L) // the rating stands: the failing callback is swallowed
+        assertNotNull(s.card(a.id)!!.stability)
+
+        // reloadFsrs: meta written through db is read again
+        val before = s.fsrs
+        s.db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('retention', ?)", arrayOf(JSONObject().put(Srs.LANG, 0.8).toString()))
+        assertEquals(before, s.fsrs) // cached
+        s.reloadFsrs()
+        assertEquals(0.8, s.fsrs.retention, 1e-9)
+    }
 }

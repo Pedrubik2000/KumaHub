@@ -52,12 +52,30 @@ class Srs(val db: SqlDb, private val device: String) {
 
     fun meta(key: String): String? = db.query("SELECT value FROM meta WHERE key = ?", arrayOf(key)) { it.string(0) }.firstOrNull()
 
-    /** Every card but the deleted ones (tag `kumapie::deleted`: the sync has no deletes, a newer row carries the tag; duplicates, user 2026-11-17). */
-    fun cards(): List<Card> = db.query("SELECT $CARD_COLS FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %'") { card(it) }
+    /**
+     * Every card but the deleted ones (tag `kumapie::deleted`: the sync has no deletes, a newer row carries the tag; duplicates, user 2026-11-17).
+     * [notes] non-null: only these notes (a `note IN (..)` in SQL: a rating or a lookup needs a few cards, not all of them); empty = none.
+     */
+    fun cards(notes: Collection<Long>? = null): List<Card> = if (notes?.isEmpty() == true) emptyList() else
+        db.query("SELECT $CARD_COLS FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %'" + notes?.let { " AND note IN (${it.joinToString(",")})" }.orEmpty()) { card(it) }
 
-    /** [cards] of only these notes (a `note IN (..)` in SQL: a rating or a lookup needs a few cards, not all of them). */
-    fun cards(notes: Collection<Long>): List<Card> = if (notes.isEmpty()) emptyList() else
-        db.query("SELECT $CARD_COLS FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND note IN (${notes.joinToString(",")})") { card(it) }
+    /** The lowest-id live card whose `word` is exactly [word], or null (one query, not every card loaded: kumapie's ~1.4 s per mine, 2026-12-01). */
+    fun cardId(word: String): Long? =
+        db.query("SELECT id FROM cards WHERE word = ? AND (' ' || tags || ' ') NOT LIKE '% $DELETED %' ORDER BY id LIMIT 1", arrayOf(word)) { it.long(0) }.firstOrNull()
+
+    /**
+     * How many live cards are due by [time] (never-rated ones too), counted in SQL. [withMedia]: only cards with the line's audio and
+     * picture in their fields (kumapie's Review shows only those).
+     */
+    fun dueCount(time: Long, withMedia: Boolean = false): Int = db.query(
+        "SELECT COUNT(*) FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND IFNULL(due, 0) <= CAST(? AS INTEGER)" +
+            if (withMedia) " AND fields LIKE '%[audio:%' AND fields LIKE '%<img%'" else "", arrayOf("$time")) { it.int(0) }.first()
+
+    /** Called after a [rate] or an [undo] has committed (kumapie: schedule a device sync). */
+    @Volatile var onRated: (() -> Unit)? = null
+
+    /** Drops the cached [fsrs], so the next use reads `params` / `retention` from `meta` again (after writing `meta` through [db]). */
+    fun reloadFsrs() { scheduler = null }
 
     /** [cards] of only these card ids. */
     fun cardsById(ids: Collection<Long>): List<Card> = ids.chunked(500).flatMap { part ->
@@ -124,6 +142,7 @@ class Srs(val db: SqlDb, private val device: String) {
             ))
             cache(cardId, after, now)
         }
+        runCatching { onRated?.invoke() } // the rating is stored: a failing callback must not undo that for the caller
         after
     }
 
@@ -141,6 +160,7 @@ class Srs(val db: SqlDb, private val device: String) {
             ))
             if (back == null) cache(cardId, null, null) else cache(cardId, back.state, back.lastReview)
         }
+        runCatching { onRated?.invoke() } // the rating is stored: a failing callback must not undo that for the caller
         back?.state
     }
 
