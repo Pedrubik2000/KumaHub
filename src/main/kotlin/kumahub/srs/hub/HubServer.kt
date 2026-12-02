@@ -119,7 +119,7 @@ class HubServer(
                 length > MAX_BODY -> Answer(413, ByteArray(0))
                 path == "/pair" && length > MAX_PAIR_BODY -> Answer(413, ByteArray(0))
                 // an unknown device is refused before its body is read (nothing allocated for a stranger)
-                path == "/sync" && store.secretOf(headers["x-device"]) == null -> Answer(403, NOT_PAIRED.toByteArray())
+                path == "/sync" && store.secretsOf(headers["x-device"]).isEmpty() -> Answer(403, NOT_PAIRED.toByteArray())
                 else -> {
                     val body = ByteArray(length.toInt())
                     var n = 0
@@ -169,12 +169,15 @@ class HubServer(
     private fun answer(path: String, device: String?, sig: String?, body: ByteArray): Answer = when (path) {
         "/pair" -> JSONObject(String(body, Charsets.UTF_8)).let { pair(it.getString("device"), it.getString("secret"), it.optString("pub")) }
         "/sync" -> {
-            val secret = store.secretOf(device)
+            val secrets = store.secretsOf(device)
+            // a re-paired device may sign with its new secret (which then replaces the old) or still with the old one (pairing fix 3)
+            val secret = secrets.firstOrNull { PeerSync.verify(it, body, sig) }
             when {
-                secret == null -> Answer(403, NOT_PAIRED.toByteArray())
-                !PeerSync.verify(secret, body, sig) -> Answer(403, WRONG_SIG.toByteArray())
+                secrets.isEmpty() -> Answer(403, NOT_PAIRED.toByteArray())
+                secret == null -> Answer(403, WRONG_SIG.toByteArray())
                 else -> runCatching {
                     val out = store.merge(JSONObject(String(body, Charsets.UTF_8))).toString().toByteArray(Charsets.UTF_8)
+                    store.confirm(device!!, secret)
                     log("hub: synced $device")
                     Answer(200, out, PeerSync.sign(secret, out))
                 }.getOrElse { Answer(422, (it.message ?: it.toString()).toByteArray()) }
@@ -189,7 +192,7 @@ class HubServer(
         if (who == store.hubName) return Answer(403, "That name is this hub's.".toByteArray())
         if (who.length > MAX_DEVICE) return Answer(400, "Device name too long.".toByteArray())
         val reply = JSONObject().put("device", store.hubName).put("setup", false).toString().toByteArray()
-        if (store.secretOf(who) == secret) return Answer(200, reply)
+        if (secret in store.secretsOf(who)) return Answer(200, reply)
         val ask = synchronized(asking) {
             asking.removeAll { now - it.seen > DEAD_MS }
             if (conflicts[who]?.let { now - it > CONFLICT_MS } == true) conflicts.remove(who)
@@ -203,6 +206,6 @@ class HubServer(
             (asking.firstOrNull { it.device == who } ?: Asking(who, secret, pub).also { asking.add(it) }).also { it.seen = now }
         }
         onPairRequest(ask.device, ask.code) // may allow() at once (the app's own pairing): then this very poll is a 200
-        return Answer(if (store.secretOf(who) == secret) 200 else 202, reply)
+        return Answer(if (secret in store.secretsOf(who)) 200 else 202, reply)
     }
 }

@@ -10,48 +10,84 @@ import java.util.TreeMap
 /**
  * The merged state of a kumapie sync hub, kept in one JSON file (kumapie's `DeviceFile.plan` rules, spec C:\dojo\work\kumahon\hub-spec.md):
  * events = union by id; progress = a part per device, the strictly newer one wins and is kept verbatim; known = the strictly newer time
- * per language; carded = the newer `made` per device; personal = the larger `time` per (lang, text); alone_* streams as kumapie.
+ * per language; carded = the newer `made` per device; personal = the larger `time` per (lang, text); alone_* streams as kumapie
+ * (incl. its seen marks, `alone_marks`, applied to `alone_seen`).
  * Paired peers (device -> secret) live in the same file. The hub keeps no cards, media or backups (the spec allows it).
- * [hubName] is the answer's `device`: stable, and never the name of a kumapie device.
+ * It keeps the newest `fsrs` per language a peer sent (answered back, as a kumapie hub answers its own) and each peer's `model` and
+ * `media` (answered as `devices`).
+ * [hubName] is the answer's `device`: stable, and never the name of a kumapie device. [person] is the hub's person (kumapie: its owner).
+ * [titleOf] maps a place key's rest (`alone_pos_<x>`) to its title, as kumapie's `Addons.titleOf`; the default is the rest as is.
  */
-class HubStore(private val file: File, val hubName: String, private val log: (String) -> Unit = {}) {
+class HubStore(
+    private val file: File,
+    val hubName: String,
+    private val titleOf: (String) -> String = { it },
+    val person: String = "me",
+    private val log: (String) -> Unit = {}, // last: kumahon passes it as a trailing lambda
+) {
     companion object {
         const val FORMAT = "kumapie-device-1"
         private const val LAST = "alone_last_"
         private const val SAVED = "alone_saved"
         private const val SEEN = "alone_seen"
+        private const val DONE = "alone_off_clean" // kumapie's per-device flag: never taken from a peer
+        private const val MARKS = "alone_marks" // kumapie's SeenMarks: {episode: [1|0, at]}, the newer mark per episode wins
     }
 
     private val peers = java.util.concurrent.ConcurrentHashMap<String, String>() // read without the merge lock (the UI asks)
+    // A re-paired device's new secret, kept beside the old one until it signs a first /sync (pairing fix 3): a client that went back
+    // to its old secret (it cancelled) still syncs.
+    private val pending = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val events = TreeMap<Long, JSONObject>()
     private var progress = JSONObject()
     private var known = JSONObject()
     private var carded = JSONObject()
     private var streams = JSONObject()
+    private var fsrs = JSONObject()
+    private var devices = JSONObject()
     private val personal = LinkedHashMap<Pair<String, String>, JSONObject>()
 
     init {
         if (file.isFile) try {
             val o = JSONObject(file.readText(Charsets.UTF_8))
             o.optJSONObject("peers")?.let { p -> p.keys().forEach { peers[it] = p.getString(it) } }
+            o.optJSONObject("pending")?.let { p -> p.keys().forEach { pending[it] = p.getString(it) } }
             o.optJSONArray("events")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { events[it.getLong("id")] = it } }
             o.optJSONObject("progress")?.let { progress = it }
             o.optJSONObject("known")?.let { known = it }
             o.optJSONObject("carded")?.let { carded = it }
             o.optJSONObject("streams")?.let { streams = it }
+            o.optJSONObject("fsrs")?.let { fsrs = it }
+            o.optJSONObject("devices")?.let { devices = it }
             o.optJSONArray("personal")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { personal[it.getString("lang") to it.getString("text")] = it } }
         } catch (e: Exception) {
             // never overwrite what we could not read: set it aside, start empty
-            peers.clear(); events.clear(); personal.clear(); progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject()
+            peers.clear(); pending.clear(); events.clear(); personal.clear()
+            progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
             val bad = File(file.absoluteFile.parentFile, file.name + ".bad-" + System.currentTimeMillis())
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
             log("hub: ${file.name} unreadable ($e); ${if (moved) "kept as ${bad.name}" else "COULD NOT be moved aside"}, starting empty")
         }
     }
 
+    /** The device's standing secret (null = not paired). */
     fun secretOf(device: String?): String? = device?.let { peers[it] }?.ifEmpty { null }
 
-    @Synchronized fun addPeer(device: String, secret: String) { peers[device] = secret; save() }
+    /** Every secret the device may sign with: a new one waiting for its first /sync, then the standing one. */
+    fun secretsOf(device: String?): List<String> =
+        if (device == null) emptyList() else listOfNotNull(pending[device]?.ifEmpty { null }, secretOf(device)).distinct()
+
+    /** Pairs [device] with [secret]. Already paired with another secret: the old one stays valid until the new one signs a /sync ([confirm]). */
+    @Synchronized fun addPeer(device: String, secret: String) {
+        if (secretOf(device).let { it == null || it == secret }) { peers[device] = secret; pending.remove(device) } else pending[device] = secret
+        save()
+    }
+
+    /** [secret] just signed a /sync for [device]: if it was the waiting new one, it replaces the old. */
+    @Synchronized fun confirm(device: String, secret: String) {
+        if (pending[device] != secret) return
+        peers[device] = secret; pending.remove(device); save()
+    }
 
     @Synchronized fun eventCount(): Int = events.size
 
@@ -61,12 +97,16 @@ class HubStore(private val file: File, val hubName: String, private val log: (St
      */
     @Synchronized fun merge(req: JSONObject): JSONObject {
         require(req.optString("format") == FORMAT) { "Not a kumapie export file" }
-        req.getString("device")
-        require(req.optString("person", "me") == "me") { "This file is ${req.optString("person")}'s and this hub is me's: not merged." }
+        val from = req.getString("device")
+        require(req.optString("person", person) == person) { "This file is ${req.optString("person")}'s and this hub is $person's: not merged." }
 
         val newProgress = JSONObject(progress.toString())
         req.optJSONObject("progress")?.let { t ->
-            for (k in t.keys()) { val p = t.getJSONObject(k); if (newProgress.optJSONObject(k)?.let { newer(p, it) } != false) newProgress.put(k, p) }
+            for (k in t.keys()) {
+                if (k == hubName) continue // the hub's own part is never taken back from a peer (DeviceFile.plan)
+                val p = t.getJSONObject(k)
+                if (newProgress.optJSONObject(k)?.let { newer(p, it) } != false) newProgress.put(k, p)
+            }
         }
         val newKnown = JSONObject(known.toString())
         req.optJSONObject("known")?.let { t ->
@@ -79,7 +119,8 @@ class HubStore(private val file: File, val hubName: String, private val log: (St
         }
         val newCarded = JSONObject(carded.toString())
         req.optJSONObject("carded")?.let { t ->
-            for (d in t.keys()) { val c = t.getJSONObject(d); if (c.getLong("made") > (newCarded.optJSONObject(d)?.optLong("made", -1) ?: -1L)) newCarded.put(d, c) }
+            // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file); never the hub's own entry
+            for (d in t.keys()) { val c = t.getJSONObject(d); if (d != hubName && c.optLong("made") > (newCarded.optJSONObject(d)?.optLong("made", -1) ?: -1L)) newCarded.put(d, c) }
         }
         val newPersonal = LinkedHashMap(personal)
         req.optJSONArray("personal")?.let { a ->
@@ -99,22 +140,29 @@ class HubStore(private val file: File, val hubName: String, private val log: (St
                     .put("ease", e.getInt("ease")).put("device", e.optString("device"))
             }
         }
+        // FSRS parameters per language: the latest a peer sent (a kumapie device carries the PC-fitted ones; kumahon sends none)
+        val newFsrs = JSONObject(fsrs.toString())
+        req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.let { newFsrs.put(l, it) } }
+        val newDevices = JSONObject(devices.toString())
+        if (req.has("model") || req.has("media")) newDevices.put(from, JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("made", req.optLong("made")))
         val added = newEvents.size - events.size
 
-        progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams
+        progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         events.clear(); events.putAll(newEvents)
         save()
         return answer(added)
     }
 
-    private fun answer(added: Int) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", "me").put("made", System.currentTimeMillis())
+    private fun answer(added: Int) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
         .put("progress", progress).put("known", known).put("personal", JSONArray(personal.values.toList())).put("streams", streams)
         .put("events", JSONArray(events.values.toList())).put("carded", carded)
+        .apply { if (fsrs.length() > 0) put("fsrs", fsrs); if (devices.length() > 0) put("devices", devices) }
         .put("moved", JSONArray().put(JSONObject().put("what", "Review events").put("add", added).put("change", 0).put("keep", events.size - added)))
 
     private fun save() {
-        val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("progress", progress).put("known", known).put("carded", carded).put("streams", streams)
+        val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("pending", JSONObject(pending as Map<*, *>))
+            .put("progress", progress).put("known", known).put("carded", carded).put("streams", streams).put("fsrs", fsrs).put("devices", devices)
             .put("personal", JSONArray(personal.values.toList())).put("events", JSONArray(events.values.toList()))
         file.absoluteFile.parentFile?.mkdirs()
         val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
@@ -122,7 +170,7 @@ class HubStore(private val file: File, val hubName: String, private val log: (St
         Files.move(tmp.toPath(), file.absoluteFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
-    // ---- kumapie's rules, ported (DeviceFile.kt streams / newer / age) ----
+    // ---- kumapie's rules, ported (DeviceFile.kt streams / unmark / newer / age, SeenMarks) ----
 
     private fun streams(mine: JSONObject, theirs: JSONObject): JSONObject {
         val out = JSONObject(mine.toString())
@@ -133,7 +181,7 @@ class HubStore(private val file: File, val hubName: String, private val log: (St
         for (k in theirs.keys()) {
             val v = theirs.get(k)
             when {
-                k.startsWith(LAST) -> Unit
+                k.startsWith(LAST) || k == DONE || k == MARKS -> Unit
                 k == SAVED -> {
                     val had = objects(JSONArray((mine.opt(k) as? String) ?: "[]"))
                     val ids = had.map { it.optString("id") }.toSet()
@@ -141,18 +189,41 @@ class HubStore(private val file: File, val hubName: String, private val log: (St
                     if (add.isNotEmpty()) out.put(k, JSONArray(had + add).toString())
                 }
                 k == SEEN -> {
-                    val had = (mine.opt(k) as? JSONArray)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().toSet()
-                    val all = had + ((v as? JSONArray)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty())
+                    val had = strings(mine.opt(k) as? JSONArray).toSet()
+                    val all = had + strings(v as? JSONArray)
                     if (all != had) out.put(k, JSONArray(all.toList()))
                 }
                 else -> {
                     val place = k.startsWith("alone_pos_") || k.startsWith("alone_len_")
-                    if (!mine.has(k) || (place && k.drop(10) in titles && mine.get(k).toString() != v.toString())) out.put(k, v)
+                    if (!mine.has(k) || (place && titleOf(k.drop(10)) in titles && mine.get(k).toString() != v.toString())) out.put(k, v)
                 }
             }
         }
+        unmark(mine, theirs, out)
         return out
     }
+
+    /** kumapie's `unmark`: "not watched" travels too. The newer mark per episode wins and is applied to the merged [SEEN] set. */
+    private fun unmark(mine: JSONObject, theirs: JSONObject, out: JSONObject) {
+        val had = marks(mine.optString(MARKS))
+        val all = HashMap(had)
+        for ((id, b) in marks(theirs.optString(MARKS))) {
+            val a = all[id]
+            if (a == null || b.second > a.second || (b.second == a.second && !b.first && a.first)) all[id] = b
+        }
+        if (all.isEmpty()) return
+        if (all != had) out.put(MARKS, JSONObject().apply { all.toSortedMap().forEach { (id, m) -> put(id, JSONArray().put(if (m.first) 1 else 0).put(m.second)) } }.toString())
+        val seen = strings(out.opt(SEEN) as? JSONArray).toSet()
+        val now = seen + all.filterValues { it.first }.keys - all.filterValues { !it.first }.keys
+        if (now != seen) out.put(SEEN, JSONArray(now.toList()))
+    }
+
+    /** SeenMarks.read: {episode: [1|0, at]}; unreadable = none. */
+    private fun marks(text: String): Map<String, Pair<Boolean, Long>> = runCatching {
+        JSONObject(text.ifEmpty { "{}" }).let { o -> o.keys().asSequence().mapNotNull { id -> o.optJSONArray(id)?.let { id to Pair(it.optInt(0) == 1, it.optLong(1)) } }.toMap() }
+    }.getOrDefault(emptyMap())
+
+    private fun strings(a: JSONArray?) = if (a == null) emptyList() else List(a.length()) { a.getString(it) }
 
     private fun objects(a: JSONArray) = List(a.length()) { a.getJSONObject(it) }
 

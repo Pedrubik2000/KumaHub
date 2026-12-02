@@ -35,6 +35,9 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
         const val DEVICE_NAME = "device_name"
         const val LAST_TIME = "last_time"
         const val LAST_RESULT = "last_result"
+        /** A pairing asked of another hub while this one stands: its address and secret, kept until it answers 200. */
+        const val PENDING_HUB = "pending_hub"
+        const val PENDING_SECRET = "pending_secret"
         private const val FORMAT = "kumapie-device-1"
         private val lock = Any()
 
@@ -156,14 +159,27 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
      * one). 200 = allowed; 202 = waiting for the user's tap on kumapie (its pending list lives in memory: pair again if it restarted).
      * Blocking.
      */
-    fun pair(): PairState = synchronized(lock) {
-        val hub = hub()
+    fun pair(): PairState = pair(hub())
+
+    /**
+     * [pair] with the hub at [address] (pairing fixes 1, 2 and 4 of the sync plan). While paired with another hub, that pairing stays
+     * as it is (hub, secret, name) until [address] answers 200: only then it is replaced, so a cancelled or refused switch loses nothing.
+     * Every ask to the same address sends the same secret, so asking again after a cancel is not "two devices". [syncAfter]: one
+     * [sync] right after a 200 (kumapie; kumahon's own screens sync themselves).
+     */
+    fun pair(address: String, syncAfter: Boolean = false): PairState = synchronized(lock) {
+        val hub = address.trim()
+        val switching = paired() && hub != hub()
         val state: PairState = try {
-            val secret = prefs.get(SECRET) ?: ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
-            prefs.put(SECRET, secret)
+            val kept = if (switching) prefs.get(PENDING_SECRET)?.takeIf { prefs.get(PENDING_HUB) == hub } else prefs.get(SECRET)
+            val secret = kept ?: ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            if (switching) { prefs.put(PENDING_HUB, hub); prefs.put(PENDING_SECRET, secret) }
+            else { prefs.put(SECRET, secret); if (!paired() && hub != hub()) prefs.put(HUB, hub) }
             val a = post("http://$hub/pair", JSONObject().put("device", deviceName()).put("secret", secret).toString().toByteArray(), emptyMap())
             when (a.status) {
                 200 -> JSONObject(String(a.body)).optString("device", "kumapie").let { name ->
+                    if (hub != hub()) prefs.put(HUB, hub)
+                    prefs.put(SECRET, secret); prefs.put(PENDING_HUB, null); prefs.put(PENDING_SECRET, null)
                     prefs.put(PAIRED, "true"); prefs.put(NAME, name); openStore().forgetShared()
                     PairState.Paired(name)
                 }
@@ -175,6 +191,7 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
             PairState.Failed("Can't reach kumapie at $hub (is \"answer other devices\" on in kumapie?): ${e.message ?: e}")
         }
         say((state as? PairState.Failed)?.why)
+        if (syncAfter && state is PairState.Paired) sync()
         state
     }
 
