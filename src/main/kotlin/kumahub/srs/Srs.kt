@@ -69,8 +69,11 @@ class Srs(val db: SqlDb, private val device: String) {
         db.query("SELECT id, modified, due FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %'") { Triple(it.long(0), it.long(1), if (it.isNull(2)) null else it.long(2)) }
 
     /** Live cards whose `word` field holds [ch] (a card's key spelling has its first character in the field), lowest id first: a lookup's candidates without loading every card. */
-    fun cardsWith(ch: String): List<Card> =
-        db.query("SELECT $CARD_COLS FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND instr(word, ?) > 0 ORDER BY id", arrayOf(ch)) { card(it) }
+    fun cardsWith(ch: String, entity: String = ch): List<Card> =
+        db.query("SELECT $CARD_COLS FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND (instr(word, ?) > 0 OR instr(word, ?) > 0) ORDER BY id", arrayOf(ch, entity)) { card(it) }
+
+    /** Taken BEFORE any transaction by whoever finds-or-makes a card (kumahon: Cards.addMined, PopupRate.rateNew, AnkiCardCreator): one lock order, so no deadlock, and a word is carded once. */
+    val mineLock = Any()
 
     /** Called with a line like "rate timing 12 ms" after the slow-prone steps (the Android side sets it to Log tag KumahonTiming; this module has no Log). */
     @Volatile var timing: ((String) -> Unit)? = null
