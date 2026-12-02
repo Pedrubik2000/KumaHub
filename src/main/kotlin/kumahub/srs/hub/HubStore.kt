@@ -169,16 +169,17 @@ class HubStore(
         val added = newEvents.distinctBy { it.getLong("id") }.size
         // Unchanged parts keep the very same objects (copy() is shallow, every rule only put()s a new value), so "changed" is a
         // reference check, not a serialisation. A device's `made` alone is not a reason to write the file.
-        val changed = added > 0 || !same(newProgress, progress) || !same(newKnown, known) || !same(newCarded, carded) ||
+        // every payload stamps its carded entry with made = now: only a change of the keys is a change (a new version, a file write)
+        val cardedNew = newCarded.keys().asSequence().filter { newCarded.get(it) !== carded.opt(it) && bare(newCarded.optJSONObject(it)) != bare(carded.optJSONObject(it)) }.toList()
+        val changed = added > 0 || !same(newProgress, progress) || !same(newKnown, known) || cardedNew.isNotEmpty() ||
             !same(newStreams, streams) || !same(newFsrs, fsrs) || newPersonal.any { (k, v) -> personal[k] !== v } ||
             devicesChanged(devices, newDevices)
 
         for (k in newProgress.keys()) if (newProgress.get(k) !== progress.opt(k)) partVer["p:$k"] = ++verTop
-        // every payload stamps its carded entry with made = now: only a change of the keys is a new version
-        for (k in newCarded.keys()) if (newCarded.get(k) !== carded.opt(k) && bare(newCarded.optJSONObject(k)) != bare(carded.optJSONObject(k))) partVer["c:$k"] = ++verTop
+        for (k in cardedNew) partVer["c:$k"] = ++verTop
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
-        for (e in newEvents) if (events.put(e.getLong("id"), e) == null) arrival += e.getLong("id")
+        for (e in newEvents) if (events.put(e.getLong("id"), e) == null) { arrival += e.getLong("id"); reviewedCache = null }
         // a store that couldn't be written may come back shorter: a new epoch, so no client trusts a seq from this one
         if (changed) try { save() } catch (e: Exception) { epoch = newEpoch(); throw e }
         return answer(added, since)
@@ -271,7 +272,11 @@ class HubStore(
     private fun newEpoch() = java.util.UUID.randomUUID().toString()
 
     /** Keys with a standing rating after undos (ease 0 takes back the one before), as Srs.replay sees them: never null there. */
-    private fun reviewed(): JSONArray {
+    private var reviewedCache: JSONArray? = null // rebuilt only when an event arrives
+
+    private fun reviewed(): JSONArray = reviewedCache ?: reviewedNow().also { reviewedCache = it }
+
+    private fun reviewedNow(): JSONArray {
         val standing = HashMap<String, Int>()
         for (e in events.values.sortedWith(compareBy({ it.optLong("time") }, { it.optLong("id") }))) {
             val k = e.optString("key")
