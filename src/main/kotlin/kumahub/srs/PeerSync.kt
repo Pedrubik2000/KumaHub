@@ -144,7 +144,7 @@ class PeerSync(
             val tmp = java.io.File(file.absoluteFile.parentFile, file.name + ".tmp")
             tmp.writeText(o.toString(), Charsets.UTF_8)
             java.nio.file.Files.move(tmp.toPath(), file.absoluteFile.toPath(), java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-        }.onFailure { file.delete() } // no cache = full parts next time, never a stale one
+        }.onSuccess { partsMem = file to o }.onFailure { file.delete(); partsMem = null } // no cache = full parts next time, never a stale one
     }
 
     // ---- settings ----
@@ -169,6 +169,8 @@ class PeerSync(
 
     /** Where to keep the hub's last progress + carded parts (an app file); then the hub sends only the parts that changed. Null = full answers. */
     @Volatile var partsCache: java.io.File? = null
+    @Volatile private var partsMem: Pair<java.io.File, JSONObject>? = null // the cache as last read or written: read the file once
+    @Volatile private var knownSig: String? = null // what the known / marked lists were last built from (this process)
 
     /** The standing hub's app, as it last answered (null = it sent none). */
     fun hubApp(): String? = prefs.get(HUB_APP)?.ifBlank { null }
@@ -274,7 +276,8 @@ class PeerSync(
             // of other devices too, so a changed key set sends no since (one full answer)
             val keySet = keys.values.toSortedSet().hashCode()
             val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
-            val cache = partsCache?.takeIf { it.isFile }?.let { f -> runCatching { JSONObject(f.readText(Charsets.UTF_8)) }.getOrNull() }?.takeIf { it.optString("hub") == hub() }
+            val cache = partsCache?.let { f -> partsMem?.takeIf { it.first == f }?.second ?: f.takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText(Charsets.UTF_8)) }.getOrNull() }?.also { partsMem = f to it } }
+                ?.takeIf { it.optString("hub") == hub() }
             val epoch = since?.optString("epoch") ?: cache?.optString("epoch")
             val sent = cache?.takeIf { it.optString("epoch") == epoch }
             val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
@@ -309,12 +312,19 @@ class PeerSync(
             val take = pick(incoming, { it.optLong("id", -1) }, { it.optString("key") }, store.revlogIds(), ours)
             if (take.isNotEmpty()) store.take(take)
             // The words kumapie counts as known (an older kumapie without these keys: the list stays as it was).
-            if (answer.has("events") || answer.has("known")) {
+            // Rebuilding the known + marked lists costs ~0.3 s (18 k words): skip it when nothing they're built from changed since the
+            // last time in this process: same hub epoch and event count, same part versions, known time, FSRS and own marks.
+            val sig = answer.optJSONObject("seq")?.takeIf { answer.has("parts") }?.let { q ->
+                listOf(hub(), q.optString("epoch"), q.optLong("top"), answer.optJSONObject("parts"), answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time"),
+                    answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG), answer.has("known"), store.myMarks().hashCode()).toString()
+            }
+            if ((answer.has("events") || answer.has("known")) && (sig == null || sig != knownSig)) {
                 store.takeShared(answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time") ?: 0, KnownWords.words(answer))
                 val known = KnownWords.of(answer, store.fsrs, store.sharedWords().takeIf { answer.has("known") })
                 store.replaceKnown(known)
                 store.replaceMarked(KnownWords.marks(answer.optJSONObject("progress"), store.myMarks()))
                 log("known words from kumapie: ${known.size}")
+                knownSig = sig
             }
             // only now: a sync that failed above must get the same events again next time
             answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet).toString()) }
