@@ -85,9 +85,10 @@ class HubServer(
     }
 
     /** Closes the port and the request in flight, and waits for the handler to finish (a new hub on the same file must not race it). */
-    fun stop() {
+    /** Closes the port at once; [wait] = also wait (up to 5 s) for a running request to end. Pass false on a UI thread. */
+    fun stop(wait: Boolean = true) {
         val t = synchronized(this) { runCatching { socket?.close() }; socket = null; runCatching { current?.close() }; acceptor.also { acceptor = null } }
-        if (t != null && t !== Thread.currentThread()) runCatching { t.join(5_000) }
+        if (wait && t != null && t !== Thread.currentThread()) runCatching { t.join(5_000) }
     }
 
     /** The pairing requests seen in the last 20 s (the ones still waiting for a tap). */
