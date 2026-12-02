@@ -1,5 +1,6 @@
 package kumahub.srs.hub
 
+import kumahub.srs.SyncProtocol
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -23,6 +24,8 @@ class HubStore(
     val hubName: String,
     private val titleOf: (String) -> String = { it },
     val person: String = "me",
+    /** The hub's app ("kumahon", "kumapie", "hoshi"), answered as `app` (/pair and /sync); null = not sent (an old hub: clients send no cards). */
+    val app: String? = null,
     private val log: (String) -> Unit = {}, // last: kumahon passes it as a trailing lambda
 ) {
     companion object {
@@ -143,7 +146,8 @@ class HubStore(
         val newFsrs = JSONObject(fsrs.toString())
         req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.let { newFsrs.put(l, it) } }
         val newDevices = JSONObject(devices.toString())
-        if (req.has("model") || req.has("media")) newDevices.put(from, JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("made", req.optLong("made")))
+        if (listOf("model", "media", "app", "caps").any(req::has)) // per device: what it is and what it understands (protocol 1, 5)
+            newDevices.put(from, JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("app", req.opt("app")).put("caps", req.opt("caps")).put("made", req.optLong("made")))
         val added = newEvents.size - events.size
 
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
@@ -156,7 +160,8 @@ class HubStore(
     private fun answer(added: Int) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
         .put("progress", progress).put("known", known).put("personal", JSONArray(personal.values.toList())).put("streams", streams)
         .put("events", JSONArray(events.values.toList())).put("carded", carded)
-        .apply { if (fsrs.length() > 0) put("fsrs", fsrs); if (devices.length() > 0) put("devices", devices) }
+        .apply { if (fsrs.length() > 0) put("fsrs", fsrs); if (devices.length() > 0) put("devices", devices); app?.let { put("app", it) } }
+        .put("caps", JSONArray(SyncProtocol.CAPS))
         .put("moved", JSONArray().put(JSONObject().put("what", "Review events").put("add", added).put("change", 0).put("keep", events.size - added)))
 
     private fun save() {
@@ -230,12 +235,15 @@ class HubStore(
 
     private fun age(p: JSONObject): Pair<Long, Double> {
         var t = 0L
-        fun each(name: String, time: (Any) -> Long) { p.optJSONObject(name)?.let { o -> for (k in o.keys()) t = maxOf(t, runCatching { time(o.get(k)) }.getOrDefault(0)) } }
+        // every stamp in ms (kumapie's are seconds, read/books ms): mixed units would let any ms stamp beat a newer seconds one
+        fun each(name: String, time: (Any) -> Long) { p.optJSONObject(name)?.let { o -> for (k in o.keys()) t = maxOf(t, runCatching { SyncProtocol.toMs(time(o.get(k))) }.getOrDefault(0)) } }
         each("pos") { (it as JSONArray).optLong(1) }
         each("marked") { (it as JSONArray).optLong(1) }
         each("ranges") { (it as JSONArray).optLong(0) }
         each("done") { (it as Number).toLong() }
         each("unwatched") { (it as Number).toLong() }
+        each("read") { (it as JSONObject).optLong("at") } // a reading-only change makes the part newer too (protocol change 3)
+        each("books") { (it as JSONObject).optLong("at") }
         val watch = p.optJSONObject("watch")?.let { o -> o.keys().asSequence().sumOf { o.optDouble(it, 0.0) } } ?: 0.0
         return t to watch
     }

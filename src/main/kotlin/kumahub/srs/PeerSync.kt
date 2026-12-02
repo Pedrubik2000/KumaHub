@@ -22,9 +22,15 @@ interface PeerPrefs {
  * (never card content, Pedro 2026-11-26) and take the answer's events for words we have a card for.
  * kumapie must have "answer other devices" on, and the user taps Allow once on its side ([pair]).
  *
- * [model] names this machine ("Pixel 8a"); [log] gets one line per sync or failed pairing.
+ * [model] names this machine ("Pixel 8a"); [app] is sent as `app` ("kumahon", "hoshi"); [log] gets one line per sync or failed pairing.
  */
-class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, private val model: String, private val log: (String) -> Unit = {}) {
+class PeerSync(
+    private val prefs: PeerPrefs,
+    private val openStore: () -> Srs,
+    private val model: String,
+    val app: String = SyncProtocol.KUMAHON,
+    private val log: (String) -> Unit = {}, // last: the apps pass it as a trailing lambda
+) {
     companion object {
         const val DEFAULT_HUB = "127.0.0.1:47823"
 
@@ -38,6 +44,8 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
         /** A pairing asked of another hub while this one stands: its address and secret, kept until it answers 200. */
         const val PENDING_HUB = "pending_hub"
         const val PENDING_SECRET = "pending_secret"
+        /** The standing hub's `app` from its last /pair 200 or /sync answer (absent = an old hub: another app). */
+        const val HUB_APP = "hub_app"
         private const val FORMAT = "kumapie-device-1"
         private val lock = Any()
 
@@ -69,14 +77,18 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
             WordKey.cardKey(card.word, runCatching { JSONObject(card.fields).optString("Reading") }.getOrDefault(""))
 
         /**
-         * This device's part of kumapie's `progress` (Progress.kt: a part per device, the hub keeps the newest): only the marks, as
-         * `marked[word] = [known, seconds]`; null without marks.
+         * This device's part of kumapie's `progress` (Progress.kt: a part per device, the hub keeps the newest): the marks, as
+         * `marked[word] = [known, seconds]`, and the reading places [read] / [books] (itemKey -> place, see [SyncProtocol]); null when
+         * all are empty.
          */
-        fun progress(marks: Map<String, Pair<Boolean, Long>>, device: String): JSONObject? {
-            if (marks.isEmpty()) return null
+        fun progress(marks: Map<String, Pair<Boolean, Long>>, device: String, read: Map<String, JSONObject> = emptyMap(), books: Map<String, JSONObject> = emptyMap()): JSONObject? {
+            if (marks.isEmpty() && read.isEmpty() && books.isEmpty()) return null
             val marked = JSONObject()
             for ((w, m) in marks) marked.put(w, JSONArray().put(m.first).put(m.second))
-            return JSONObject().put(device, JSONObject().put("pos", JSONObject()).put("watch", JSONObject()).put("lookups", JSONObject()).put("marked", marked))
+            val part = JSONObject().put("pos", JSONObject()).put("watch", JSONObject()).put("lookups", JSONObject()).put("marked", marked)
+            if (read.isNotEmpty()) part.put("read", JSONObject(read))
+            if (books.isNotEmpty()) part.put("books", JSONObject(books))
+            return JSONObject().put(device, part)
         }
 
         /**
@@ -118,12 +130,21 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
     fun deviceName(): String {
         prefs.get(DEVICE_NAME)?.ifBlank { null }?.let { return it }
         // Already paired before this existed: kumapie knows us as "kumahon"; another name would be a 403 and a new pairing.
-        val name = if (paired()) "kumahon" else "kumahon $model".trim()
+        val name = if (paired()) app else SyncProtocol.deviceName(app, model)
         prefs.put(DEVICE_NAME, name)
         return name
     }
 
     fun hub(): String = prefs.get(HUB)?.ifBlank { null } ?: DEFAULT_HUB
+
+    /** This device's reading places for its progress part: manga (`read`) and novels (`books`), itemKey -> place ([SyncProtocol.readPlace] / [SyncProtocol.bookPlace]). Called once per [sync]. */
+    @Volatile var places: (() -> Pair<Map<String, JSONObject>, Map<String, JSONObject>>)? = null
+
+    /** The standing hub's app, as it last answered (null = it sent none). */
+    fun hubApp(): String? = prefs.get(HUB_APP)?.ifBlank { null }
+
+    /** Whether this client may send `cards` to the standing hub (only to a hub of its own app). */
+    fun sendsCards(): Boolean = SyncProtocol.sendsCards(hubApp(), app)
 
     fun setHub(address: String) = prefs.put(HUB, address.trim())
 
@@ -178,7 +199,9 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
             else { prefs.put(SECRET, secret); if (!paired() && hub != hub()) prefs.put(HUB, hub) }
             val a = post("http://$hub/pair", JSONObject().put("device", deviceName()).put("secret", secret).toString().toByteArray(), emptyMap())
             when (a.status) {
-                200 -> JSONObject(String(a.body)).optString("device", "kumapie").let { name ->
+                200 -> JSONObject(String(a.body)).let { reply ->
+                    val name = reply.optString("device", "kumapie")
+                    prefs.put(HUB_APP, reply.optString("app").ifEmpty { null })
                     if (hub != hub()) prefs.put(HUB, hub)
                     prefs.put(SECRET, secret); prefs.put(PENDING_HUB, null); prefs.put(PENDING_SECRET, null)
                     prefs.put(PAIRED, "true"); prefs.put(NAME, name); openStore().forgetShared()
@@ -216,8 +239,10 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
             }
             val device = deviceName()
             // no "cards": card content never leaves kumahon, only rating events and card keys (Pedro 2026-11-26)
+            val (read, books) = places?.invoke() ?: (emptyMap<String, JSONObject>() to emptyMap())
             val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
-                .put("events", events).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device)?.let { put("progress", it) } }
+                .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS))
+                .put("events", events).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
                 .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
                 .toString().toByteArray(Charsets.UTF_8)
             val a = post("http://${hub()}/sync", body, mapOf("X-Device" to device, "X-Sig" to sign(secret, body)))
@@ -229,6 +254,7 @@ class PeerSync(private val prefs: PeerPrefs, private val openStore: () -> Srs, p
             if (a.status != 200) error(String(a.body).ifBlank { "kumapie answered ${a.status}" })
             check(verify(secret, a.body, a.sig)) { "wrong signature from kumapie: pair again" }
             val answer = JSONObject(String(a.body))
+            prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
             // kumapie's FSRS parameters, as its own devices take them (DeviceFiles.takeFsrs): same revlog, same schedule.
             answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }
             answer.optJSONObject("carded")?.let { store.takeCarded(it, device) }

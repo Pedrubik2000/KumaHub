@@ -191,7 +191,8 @@ class HubServer(
         // the hub's own name is public: nobody may pair as the hub (kumahon's own pairing is made locally, never over HTTP)
         if (who == store.hubName) return Answer(403, "That name is this hub's.".toByteArray())
         if (who.length > MAX_DEVICE) return Answer(400, "Device name too long.".toByteArray())
-        val reply = JSONObject().put("device", store.hubName).put("setup", false).toString().toByteArray()
+        val reply = JSONObject().put("device", store.hubName).put("setup", false).apply { store.app?.let { put("app", it) } }
+            .put("caps", org.json.JSONArray(kumahub.srs.SyncProtocol.CAPS)).toString().toByteArray()
         if (secret in store.secretsOf(who)) return Answer(200, reply)
         val ask = synchronized(asking) {
             asking.removeAll { now - it.seen > DEAD_MS }

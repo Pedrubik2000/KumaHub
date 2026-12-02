@@ -15,8 +15,9 @@ git submodule and includes it as the Gradle module `:kumahub`.
 - `kumahub.srs.PeerSync`: the device-sync client (`kumapie-device-1`: /pair, HMAC-signed /sync), with `PeerPrefs` /
   `FilePeerPrefs` (pairing storage), `HubScan` (finds a hub on the LAN) and `SyncGate` (coalesces sync requests).
 - `kumahub.srs.hub`: the sync hub, `HubServer` (HTTP side) and `HubStore` (merged state in one JSON file).
-
-Next steps: the pairing fixes and the additive protocol changes (app, reading progress).
+- `kumahub.srs.SyncProtocol`: the additive protocol parts every app shares: `app` / `caps`, device names per app,
+  reading places (`read` for manga, `books` for novels, `at` in ms), item keys (`al:<AniList id>` or `t:<normalised
+  title>`) and the merged view of places across devices.
 
 ## Use it in an app
 
