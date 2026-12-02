@@ -46,6 +46,8 @@ class PeerSync(
         const val PENDING_SECRET = "pending_secret"
         /** The standing hub's `app` from its last /pair 200 or /sync answer (absent = an old hub: another app). */
         const val HUB_APP = "hub_app"
+        /** `{"hub", "epoch", "seq"}` of the last answer: sent as `since`, so the hub answers only the events after it (same hub only). */
+        const val SINCE = "since"
         private const val FORMAT = "kumapie-device-1"
         private val lock = Any()
 
@@ -244,7 +246,9 @@ class PeerSync(
             val device = deviceName()
             // no "cards": card content never leaves kumahon, only rating events and card keys (Pedro 2026-11-26)
             val (read, books) = places?.invoke() ?: (emptyMap<String, JSONObject>() to emptyMap())
+            val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() }
             val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
+                .apply { since?.let { put("since", JSONObject().put("epoch", it.optString("epoch")).put("seq", it.optLong("seq"))) } }
                 .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
                 .put("events", events).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
                 .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
@@ -276,6 +280,8 @@ class PeerSync(
                 store.replaceMarked(KnownWords.marks(answer.optJSONObject("progress"), store.myMarks()))
                 log("known words from kumapie: ${known.size}")
             }
+            // only now: a sync that failed above must get the same events again next time
+            answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).toString()) }
             say("ok: sent ${events.length()}, took ${take.size}")
             log("sync with kumapie ok: sent ${events.length()}, took ${take.size}")
             true

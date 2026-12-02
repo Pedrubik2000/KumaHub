@@ -42,6 +42,11 @@ class HubStore(
     // to its old secret (it cancelled) still syncs.
     private val pending = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val events = TreeMap<Long, JSONObject>()
+    // Event ids in the order this hub got them: an event's place here (1-based) is its arrival number, which a client's `since`
+    // counts in. Revlog ids come from many devices, so "newer id" could miss a late event from a third device; arrival can't.
+    private val arrival = ArrayList<Long>()
+    // A new one whenever the store starts empty or unreadable: a client's `since` from another epoch is ignored (it gets everything).
+    private var epoch = newEpoch()
     private var progress = JSONObject()
     private var known = JSONObject()
     private var carded = JSONObject()
@@ -63,9 +68,13 @@ class HubStore(
             o.optJSONObject("fsrs")?.let { fsrs = it }
             o.optJSONObject("devices")?.let { devices = it }
             o.optJSONArray("personal")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { personal[it.getString("lang") to it.getString("text")] = it } }
+            o.optString("epoch").ifEmpty { null }?.let { epoch = it }
+            val known = HashSet<Long>()
+            o.optJSONArray("arrival")?.let { a -> for (i in 0 until a.length()) a.getLong(i).takeIf { it in events && known.add(it) }?.let { arrival += it } }
+            events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } } // a store from before arrival: by id order
         } catch (e: Exception) {
             // never overwrite what we could not read: set it aside, start empty
-            peers.clear(); pending.clear(); events.clear(); personal.clear()
+            peers.clear(); pending.clear(); events.clear(); personal.clear(); arrival.clear(); epoch = newEpoch()
             progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
             val bad = File(file.absoluteFile.parentFile, file.name + ".bad-" + System.currentTimeMillis())
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
@@ -98,7 +107,7 @@ class HubStore(
      * Merges one `/sync` request and answers with the whole merged state (the full event union). Throws on a bad file (the server
      * answers 422 with the message); nothing changes then, because every part is merged into copies and swapped in at the end.
      */
-    @Synchronized fun merge(req: JSONObject): JSONObject {
+    @Synchronized fun merge(req: JSONObject, since: JSONObject? = req.optJSONObject("since")): JSONObject {
         require(req.optString("format") == FORMAT) { "Not a kumapie export file" }
         val from = req.getString("device")
         require(req.optString("person", person) == person) { "This file is ${req.optString("person")}'s and this hub is $person's: not merged." }
@@ -158,14 +167,25 @@ class HubStore(
 
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
-        for (e in newEvents) events[e.getLong("id")] = e
+        for (e in newEvents) if (events.put(e.getLong("id"), e) == null) arrival += e.getLong("id")
         if (changed) save()
-        return answer(added)
+        return answer(added, since)
     }
 
-    private fun answer(added: Int) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
+    /**
+     * [since] = the client's `{"epoch", "seq"}` from its last answer: same epoch = only the events that arrived after its seq, marked
+     * `partial`, plus `reviewed` (every key with a standing rating, what KnownWords would replay from the full list). Anything else
+     * (an old client, another hub, a reset store) = every event, as before. Every answer carries `seq` for the next time.
+     */
+    private fun answer(added: Int, since: JSONObject?) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
         .put("progress", progress).put("known", known).put("personal", JSONArray(personal.values.toList())).put("streams", streams)
-        .put("events", JSONArray(events.values.toList())).put("carded", carded)
+        .apply {
+            val from = since?.takeIf { it.optString("epoch") == epoch }?.optLong("seq", -1)?.takeIf { it in 0..arrival.size.toLong() }
+            if (from == null) put("events", JSONArray(events.values.toList()))
+            else put("events", JSONArray(arrival.subList(from.toInt(), arrival.size).map { events.getValue(it) })).put("partial", true).put("reviewed", reviewed())
+            put("seq", JSONObject().put("epoch", epoch).put("top", arrival.size))
+        }
+        .put("carded", carded)
         .apply { if (fsrs.length() > 0) put("fsrs", fsrs); if (devices.length() > 0) put("devices", devices); app?.let { put("app", it) } }
         .put("caps", JSONArray(SyncProtocol.CAPS))
         .put("moved", JSONArray().put(JSONObject().put("what", "Review events").put("add", added).put("change", 0).put("keep", events.size - added)))
@@ -174,6 +194,7 @@ class HubStore(
         val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("pending", JSONObject(pending as Map<*, *>))
             .put("progress", progress).put("known", known).put("carded", carded).put("streams", streams).put("fsrs", fsrs).put("devices", devices)
             .put("personal", JSONArray(personal.values.toList())).put("events", JSONArray(events.values.toList()))
+            .put("epoch", epoch).put("arrival", JSONArray(arrival))
         file.absoluteFile.parentFile?.mkdirs()
         val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
         tmp.writeText(o.toString(), Charsets.UTF_8)
@@ -226,6 +247,18 @@ class HubStore(
         val seen = strings(out.opt(SEEN) as? JSONArray).toSet()
         val now = seen + all.filterValues { it.first }.keys - all.filterValues { !it.first }.keys
         if (now != seen) out.put(SEEN, JSONArray(now.toList()))
+    }
+
+    private fun newEpoch() = java.util.UUID.randomUUID().toString()
+
+    /** Keys with a standing rating after undos (ease 0 takes back the one before), as Srs.replay sees them: never null there. */
+    private fun reviewed(): JSONArray {
+        val standing = HashMap<String, Int>()
+        for (e in events.values.sortedWith(compareBy({ it.optLong("time") }, { it.optLong("id") }))) {
+            val k = e.optString("key")
+            standing[k] = if (e.optInt("ease") == 0) maxOf(0, (standing[k] ?: 0) - 1) else (standing[k] ?: 0) + 1
+        }
+        return JSONArray(standing.filterValues { it > 0 }.keys.sorted())
     }
 
     /** A shallow copy: the values are shared, so the rules must only put() into it, never change a value in place. */

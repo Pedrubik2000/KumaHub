@@ -77,6 +77,8 @@ class ProtocolHubTest {
         assertEquals("kumahon", dev.getString("app")); assertEquals(SyncProtocol.CAPS, dev.getJSONArray("caps").toList())
         assertEquals("Galaxy Tab S7+", dev.getString("label")) // display name travels; the part stays keyed by deviceName()
         assertEquals("kumahon", prefs[PeerSync.HUB_APP])
+        assertTrue(prefs[PeerSync.SINCE].orEmpty().contains("\"seq\""), "the answer's seq is kept for the next sync")
+        assertTrue(p.sync(), p.status()) // the second sync sends since and takes a partial answer
 
         // another app on the same hub: no cards; an old hub (no app): no cards either
         val (hoshi, _) = peer("Tab", h, SyncProtocol.HOSHI)

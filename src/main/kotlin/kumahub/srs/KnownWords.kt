@@ -20,6 +20,11 @@ object KnownWords {
         val out = HashSet<String>()
         (imported ?: words(answer))?.let { out += it }
         out += marks(answer.optJSONObject("progress"))
+        // a partial answer (only the new events) carries the hub's `reviewed` keys instead: the full replay result
+        answer.optJSONArray("reviewed")?.takeIf { answer.optBoolean("partial") }?.let { r ->
+            for (i in 0 until r.length()) r.optString(i).takeIf { it.startsWith("ja|") }?.substring(3)?.let { out += it; out += it.substringBefore('	') }
+            return out
+        }
         val byKey = HashMap<String, MutableList<Pair<Long, Int>>>()
         answer.optJSONArray("events")?.let { ev ->
             for (i in 0 until ev.length()) ev.optJSONObject(i)?.let { e ->

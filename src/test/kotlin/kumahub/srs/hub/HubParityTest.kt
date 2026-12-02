@@ -205,4 +205,28 @@ class HubParityTest {
         assertTrue(f.lastModified() != 1_000_000L, "a new event is written")
         assertEquals(2, HubStore(f, "hub").merge(file("x")).getJSONArray("events").length())
     }
+    @Test fun aClientWithSinceGetsOnlyTheNewEventsAndTheSameKnownWords() {
+        val f = File(dir, "since.json")
+        var h = HubStore(f, "hub")
+        fun ev(id: Long, key: String, ease: Int) = JSONObject().put("id", id).put("key", key).put("time", id).put("ease", ease).put("device", "Tab")
+        val cat = "ja|猫	ねこ"; val dog = "ja|犬	いぬ"; val bird = "ja|鳥	とり"
+        val first = h.merge(file("Tab").put("events", JSONArray().put(ev(1, cat, 3)).put(ev(2, dog, 3)).put(ev(3, dog, 0))))
+        assertFalse(first.optBoolean("partial")); assertEquals(3, first.getJSONArray("events").length())
+        val seq = first.getJSONObject("seq"); assertEquals(3, seq.getInt("top"))
+        // a late event from a third device with an OLD revlog id still arrives after the client's seq
+        h.merge(file("Pixel").put("events", JSONArray().put(ev(0, bird, 2))))
+        val since = JSONObject().put("epoch", seq.getString("epoch")).put("seq", 3)
+        val part = h.merge(file("Tab").put("since", since))
+        assertTrue(part.getBoolean("partial"))
+        assertEquals(listOf(0L), List(part.getJSONArray("events").length()) { part.getJSONArray("events").getJSONObject(it).getLong("id") })
+        assertEquals(4, part.getJSONObject("seq").getInt("top"))
+        val full = h.merge(file("Tab"))
+        assertFalse(full.optBoolean("partial")); assertEquals(4, full.getJSONArray("events").length())
+        assertEquals(kumahub.srs.KnownWords.of(full, kumahub.srs.Fsrs6()), kumahub.srs.KnownWords.of(part, kumahub.srs.Fsrs6())) // dog undone: not known
+        // the epoch and the order survive a reload; a wrong epoch or a seq past the top = everything
+        h = HubStore(f, "hub")
+        assertEquals(0, h.merge(file("Tab").put("since", JSONObject().put("epoch", seq.getString("epoch")).put("seq", 4))).getJSONArray("events").length())
+        assertEquals(4, h.merge(file("Tab").put("since", JSONObject().put("epoch", "other").put("seq", 4))).getJSONArray("events").length())
+        assertEquals(4, h.merge(file("Tab").put("since", JSONObject().put("epoch", seq.getString("epoch")).put("seq", 99))).getJSONArray("events").length())
+    }
 }

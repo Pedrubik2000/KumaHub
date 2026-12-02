@@ -201,7 +201,7 @@ class HubServer(
                     val t0 = System.nanoTime()
                     val req = JSONObject(String(body, Charsets.UTF_8))
                     val t1 = System.nanoTime()
-                    val merged = (merger ?: store::merge)(req)
+                    val merged = (merger ?: { r: JSONObject -> store.merge(r) })(req)
                     val t2 = System.nanoTime()
                     val out = merged.toString().toByteArray(Charsets.UTF_8)
                     val t3 = System.nanoTime()
