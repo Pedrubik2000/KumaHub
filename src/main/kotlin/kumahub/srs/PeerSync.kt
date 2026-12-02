@@ -136,12 +136,14 @@ class PeerSync(
             answer.put(name, full)
         }
         // whole parts the hub left out (unchanged): the cached ones
-        if (answer.optBoolean("parts_partial") && sent != null) for (w in kumahub.srs.hub.HubStore.WHOLE) if (!answer.has(w) && sent.has(w)) answer.put(w, sent.get(w))
+        // (reviewed belongs to partial events only: a full-events answer carries no reviewed, and its version must not adopt an old one)
+        fun mine(w: String) = w != "reviewed" || answer.optBoolean("partial")
+        if (answer.optBoolean("parts_partial") && sent != null) for (w in kumahub.srs.hub.HubStore.WHOLE) if (mine(w) && !answer.has(w) && sent.has(w)) answer.put(w, sent.get(w))
         val epoch = answer.optJSONObject("seq")?.optString("epoch") ?: return
         if (sent != null && epoch == sent.optString("epoch") && answer.optJSONObject("parts")?.toString() == sent.optJSONObject("parts")?.toString()) return // nothing new
         val o = JSONObject().put("hub", hub()).put("epoch", epoch).put("parts", answer.optJSONObject("parts") ?: JSONObject())
             .put("progress", answer.optJSONObject("progress") ?: JSONObject()).put("carded", answer.optJSONObject("carded") ?: JSONObject())
-            .apply { for (w in kumahub.srs.hub.HubStore.WHOLE) answer.opt(w)?.let { put(w, it) } }
+            .apply { for (w in kumahub.srs.hub.HubStore.WHOLE) if (mine(w)) answer.opt(w)?.let { put(w, it) } }
         runCatching {
             file.absoluteFile.parentFile?.mkdirs()
             val tmp = java.io.File(file.absoluteFile.parentFile, file.name + ".tmp")
