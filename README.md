@@ -10,6 +10,10 @@ git submodule and includes it as the Gradle module `:kumahub`.
 - `kumahub.chardict`: per-series character dictionaries (port of Bee's builder, MIT, `NOTICE.md`):
   `CharacterDictionaryBuilder.buildForWork(anilistId, "ANIME"|"MANGA", dictTitle)` → Yomitan zip bytes of the work
   and its prequels (never sequels). The face matcher stays in each app.
+- `kumahub.glossary`: dictionary entries drawn natively (no WebView, no HTML): `GlossaryTree.parse(raw)` → blocks
+  (paragraphs of text / tags / ruby / images, lists with the dictionary's markers, tables, folding parts, each with
+  its `data.content` role); `GlossaryNodes` (flat runs + `meaningLines` for the quick cards); `Reading` (pitch
+  morae and downstep drawing data, furigana).
 - `kumahub.srs.Fsrs6`: the FSRS-6 scheduler.
 - `kumahub.srs.Srs`: the review store (cards, revlog, exposures, outbox, known-word layers) over the `SqlDb`
   interface; `JdbcSqlDb` is its java.sql implementation (the app brings the sqlite-jdbc driver).
