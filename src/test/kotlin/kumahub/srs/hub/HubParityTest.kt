@@ -224,6 +224,16 @@ class HubParityTest {
         assertTrue(f.lastModified() != 1_000_000L, "a new event is written")
         assertEquals(2, HubStore(f, "hub").merge(file("x")).getJSONArray("events").length())
     }
+    @Test fun reviewedFromAPartialAnswerIsCachedEvenWhenNoPartVersionMoved() {
+        val d = device("kumahon A", hub())
+        val cache = File(dir, "parts.json"); d.peer.partsCache = cache
+        val c = d.store.addCard(WordKey.furigana("猫", "ねこ"), "s", "m", null, null, null, JSONObject().put("Reading", "ねこ").toString())
+        d.store.rate(c.id, 3)
+        assertTrue(d.peer.pair() is PeerSync.PairState.Paired)
+        assertTrue(d.peer.sync()) // full answer: the cache has the versions but no reviewed
+        assertTrue(d.peer.sync()) // partial: reviewed comes once, same versions
+        assertTrue(JSONObject(cache.readText()).has("reviewed"), "kept, so the next sync claims it and the hub leaves it out")
+    }
     @Test fun reviewedGetsANewVersionOnlyWhenItsKeysChange() {
         val h = HubStore(File(dir, "rev.json"), "hub")
         fun ev(id: Long, key: String, ease: Int) = JSONObject().put("id", id).put("key", key).put("time", id).put("ease", ease).put("device", "Tab")

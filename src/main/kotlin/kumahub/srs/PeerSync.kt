@@ -146,7 +146,9 @@ class PeerSync(
         fun mine(w: String) = w != "reviewed" || answer.optBoolean("partial")
         if (answer.optBoolean("parts_partial") && sent != null) for (w in kumahub.srs.hub.HubStore.WHOLE) if (mine(w) && !answer.has(w) && sent.has(w)) answer.put(w, sent.get(w))
         val epoch = answer.optJSONObject("seq")?.optString("epoch") ?: return
-        if (sent != null && epoch == sent.optString("epoch") && answer.optJSONObject("parts")?.toString() == sent.optJSONObject("parts")?.toString()) return // nothing new
+        // nothing new, unless a whole part the cache lacks came (a full answer before left `reviewed` out: keep it now, or it comes every time)
+        val lacked = kumahub.srs.hub.HubStore.WHOLE.any { w -> mine(w) && answer.has(w) && sent?.has(w) != true }
+        if (sent != null && !lacked && epoch == sent.optString("epoch") && answer.optJSONObject("parts")?.toString() == sent.optJSONObject("parts")?.toString()) return
         val o = JSONObject().put("hub", hub()).put("epoch", epoch).put("parts", answer.optJSONObject("parts") ?: JSONObject())
             .put("progress", answer.optJSONObject("progress") ?: JSONObject()).put("carded", answer.optJSONObject("carded") ?: JSONObject())
             .apply { for (w in kumahub.srs.hub.HubStore.WHOLE) if (mine(w)) answer.opt(w)?.let { put(w, it) } }
