@@ -167,6 +167,20 @@ class HubParityTest {
         return Device(store, prefs, PeerSync(object : PeerPrefs { override fun get(k: String) = prefs[k]; override fun put(k: String, v: String?) { prefs[k] = v } }, { store }, "m"))
     }
 
+    @Test fun aSyncUploadsOnlyTheEventsFromTheLastCutWhileNoOlderOneAppeared() {
+        val d = device("kumahon A", hub())
+        val c = d.store.addCard(WordKey.furigana("猫", "ねこ"), "s", "m", null, null, null, JSONObject().put("Reading", "ねこ").toString())
+        val now = System.currentTimeMillis()
+        d.store.rate(c.id, 3, now = now - 86_400_000L)
+        assertTrue(d.peer.pair() is PeerSync.PairState.Paired)
+        assertTrue(d.peer.sync()); assertEquals("ok: sent 1, took 0", d.prefs[PeerSync.LAST_RESULT]) // first: everything (a full answer: no cut yet)
+        assertTrue(d.peer.sync()); assertEquals("ok: sent 1, took 0", d.prefs[PeerSync.LAST_RESULT]) // partial answer: the cut is kept
+        d.store.rate(c.id, 3, now = now - 60_000L)
+        assertTrue(d.peer.sync()); assertEquals("ok: sent 1, took 0", d.prefs[PeerSync.LAST_RESULT]) // only the new one
+        d.store.rate(c.id, 3, now = now - 7_200_000L) // an older event appeared (an import): everything again
+        assertTrue(d.peer.sync()); assertEquals("ok: sent 3, took 0", d.prefs[PeerSync.LAST_RESULT])
+        assertTrue(d.peer.sync()); assertEquals("ok: sent 1, took 0", d.prefs[PeerSync.LAST_RESULT]) // the one inside the margin
+    }
     @Test fun aSwitchToAnotherHubKeepsTheOldPairingUntilAllowedThenSyncsOnce() {
         val old = hub("old.json"); val new = hub("new.json", auto = false)
         val d = device("kumahon A", old)
@@ -196,10 +210,12 @@ class HubParityTest {
             .put("progress", JSONObject().put("Tab", JSONObject().put("watch", JSONObject().put("x", JSONObject().put("pos", 1.0).put("at", 10L)))))
             .put("known", JSONObject().put("ja", JSONObject().put("time", 7L).put("words", JSONArray().put("猫"))))
             .put("fsrs", JSONObject().put("ja", JSONObject().put("params", "1,2")))
-        h.merge(req(100))
+            .put("personal", JSONArray().put(JSONObject().put("lang", "ja").put("text", "猫").put("time", 5L)))
+        val first = h.merge(req(100))
         f.setLastModified(1_000_000L)
         val again = h.merge(req(200)) // same content, only `made` moved
         assertEquals(1_000_000L, f.lastModified(), "nothing changed: the file is not written")
+        assertEquals(first.getJSONObject("parts").toString(), again.getJSONObject("parts").toString(), "no part gets a new version")
         assertEquals(1, again.getJSONArray("events").length())
         h.merge(req(300).put("events", JSONArray().put(JSONObject().put("id", 2L).put("key", "k").put("time", 6L).put("ease", 1).put("device", "Tab"))))
         assertTrue(f.lastModified() != 1_000_000L, "a new event is written")

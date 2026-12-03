@@ -100,6 +100,12 @@ class PeerSync(
         fun own(device: String, keys: Collection<String>, made: Long = System.currentTimeMillis()): JSONObject =
             JSONObject().put(device, JSONObject().put("made", made).put("keys", JSONArray(keys.distinct().sorted())))
 
+        /** An upload's cut is this long before the sync: a review saved meanwhile is sent again next time (the hub keeps one per id). */
+        const val UPLOAD_MARGIN_MS = 10 * 60_000L
+
+        /** The revlog rows with an id below [cut] as "count:sum of ids": one appearing or going changes it. */
+        fun older(rows: List<JSONObject>, cut: Long): String = rows.map { it.getLong("id") }.filter { it < cut }.let { "${it.size}:${it.sum()}" }
+
         /** The hub address is this device ("127.0.0.1:47823", "localhost"): kumapie runs here and its provider answers. */
         fun isLocalHub(hub: String): Boolean = hub.trim().substringBefore(':').lowercase().let { it == "127.0.0.1" || it == "localhost" }
 
@@ -281,6 +287,11 @@ class PeerSync(
             // of other devices too, so a changed key set sends no since (one full answer)
             val keySet = keys.values.toSortedSet().hashCode()
             val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
+            // upload only the events from the last cut on while the hub holds every older one (kumapie's DeviceSince.eventsToSend):
+            // same hub and keys (since), and no older event appeared or went here since (an import, a deleted card)
+            val upto = since?.optLong("upto", 0L)?.takeIf { it > 0 && older(mine, it) == since.optString("older") }
+            val upload = if (upto == null) events else JSONArray().also { o -> for (i in 0 until events.length()) events.getJSONObject(i).takeIf { it.getLong("id") >= upto }?.let(o::put) }
+            val cut = Srs.newId(System.currentTimeMillis() - UPLOAD_MARGIN_MS) / 1000 * 1000
             val cache = partsCache?.let { f -> partsMem?.takeIf { it.first == f }?.second ?: f.takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText(Charsets.UTF_8)) }.getOrNull() }?.also { partsMem = f to it } }
                 ?.takeIf { it.optString("hub") == hub() }
             val epoch = since?.optString("epoch") ?: cache?.optString("epoch")
@@ -294,7 +305,7 @@ class PeerSync(
                     })
                 }
                 .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
-                .put("events", events).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
+                .put("events", upload).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
                 .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
                 .toString().toByteArray(Charsets.UTF_8)
             val a = post("http://${hub()}/sync", body, mapOf("X-Device" to device, "X-Sig" to sign(secret, body)))
@@ -336,9 +347,11 @@ class PeerSync(
                 knownSig = sig
             }
             // only now: a sync that failed above must get the same events again next time
-            answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet).toString()) }
-            say("ok: sent ${events.length()}, took ${take.size}")
-            log("sync with kumapie ok: sent ${events.length()}, took ${take.size}")
+            answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet)
+                // a cut only after a partial answer: the hub took our epoch, so it is the store that holds what we sent (a reset hub = all again)
+                .apply { if (answer.optBoolean("partial")) put("upto", cut).put("older", older(mine, cut)) }.toString()) }
+            say("ok: sent ${upload.length()}, took ${take.size}")
+            log("sync with kumapie ok: sent ${upload.length()} of ${events.length()}, took ${take.size}")
             true
         } catch (e: Exception) {
             log("sync with kumapie failed: $e")

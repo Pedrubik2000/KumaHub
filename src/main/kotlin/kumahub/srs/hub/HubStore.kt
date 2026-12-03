@@ -149,7 +149,9 @@ class HubStore(
             for (i in 0 until a.length()) {
                 val e = a.getJSONObject(i)
                 val key = e.getString("lang") to e.getString("text")
-                if (e.optLong("time") >= (newPersonal[key]?.optLong("time") ?: Long.MIN_VALUE)) newPersonal[key] = e
+                val old = newPersonal[key]
+                // same time and same content = not a change (every kumapie payload re-sends its whole list)
+                if (e.optLong("time") >= (old?.optLong("time") ?: Long.MIN_VALUE) && e.toString() != old?.toString()) newPersonal[key] = e
             }
         }
         val newStreams = streams(streams, req.optJSONObject("streams") ?: JSONObject())
