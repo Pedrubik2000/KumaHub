@@ -58,6 +58,19 @@ object GlossaryTree {
         return if (budget.cut) out + Para(listOf(Text("…"))) else out
     }
 
+    /** "N senses" of a parsed glossary: Jitendex's sense groups, else the items of a several-item glossary, else 1. */
+    fun senses(blocks: List<Block>): Int {
+        val top = blocks.firstOrNull() as? ListBlock ?: return 1
+        return when {
+            top.role == "sense-groups" -> top.items.count { (it.blocks.singleOrNull() as? Box)?.role == "sense-group" }.coerceAtLeast(1)
+            top.role == null && top.ordered && blocks.size <= 2 -> top.items.size // parse's list of items (+ a cut "…")
+            else -> 1
+        }
+    }
+
+    /** The first meaning line (a collapsed dictionary's header), "" when it has none. */
+    fun firstMeaning(raw: String): String = GlossaryNodes.meaningLines(GlossaryNodes.build(raw)).firstOrNull().orEmpty()
+
     private val PILL = Regex("(?i)part-?of-?speech|^pos\$|tag")
 
     private data class Style(
@@ -142,7 +155,7 @@ object GlossaryTree {
                     val kids = list(child)
                     val sum = kids.firstOrNull { it is JSONObject && it.optString("tag") == "summary" }
                     val summary = sum?.let { blocks((it as JSONObject).opt("content"), st.copy(bold = true), depth = d).filterIsInstance<Para>().firstOrNull() }
-                    out.block(Box(role, kids.filter { it !== sum }.flatMap { blocks(it, st, depth = d) }, summary, node.optBoolean("open", false)))
+                    out.block(Box(role, kids.filter { it !== sum }.flatMap { blocks(it, st, depth = d) }, summary, summary == null || node.optBoolean("open", false))) // no title = nothing to open it by: open
                 }
                 in BLOCKS -> {
                     val inner = blocks(child, st.copy(bold = st.bold || tag == "th" || tag == "summary"), depth = d)

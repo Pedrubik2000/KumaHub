@@ -94,6 +94,21 @@ class GlossaryTreeTest {
         assertTrue(texts(t).sumOf { it.length } <= GlossaryNodes.MAX_CHARS + 1)
     }
 
+    @Test fun aDetailsWithoutTitleIsOpen() {
+        val raw = """[{"type":"structured-content","content":{"tag":"details","content":[{"tag":"div","content":"body"}]}}]"""
+        val b = GlossaryTree.parse(raw).single() as Box
+        assertEquals(null, b.summary)
+        assertTrue(b.open)
+    }
+
+    @Test fun sensesAndFirstMeaning() {
+        assertEquals(2, GlossaryTree.senses(GlossaryTree.parse(fixture("jitendex-garaaki"))))
+        assertEquals(1, GlossaryTree.senses(GlossaryTree.parse(fixture("jitendex-shinrigakusha"))))
+        assertEquals(3, GlossaryTree.senses(GlossaryTree.parse("""["a", "b", "c"]""")))
+        assertEquals(1, GlossaryTree.senses(GlossaryTree.parse("just text")))
+        assertEquals("psychologist", GlossaryTree.firstMeaning(fixture("jitendex-shinrigakusha")))
+    }
+
     @Test fun plainTextThatIsNotJson() {
         assertEquals("just text", (GlossaryTree.parse("just text").single() as Para).text)
     }
