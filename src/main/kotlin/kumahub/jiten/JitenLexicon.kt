@@ -342,7 +342,7 @@ class JitenLexicon private constructor(
 
         private const val MAGIC = 0x3158454c4e544a4bL // "KJTNLEX1" little-endian
         // bump when the layout, hiraRollingHash or FilteredHashSet's FilterBits change: older files are rebuilt
-        private const val FORMAT = 1
+        private const val FORMAT = 2 // 2: the tsv length and date in the header
         private const val PARTS = 18 // 17 tables + the tag names
         private const val TABLE = 32 // magic, format, max key length, source length, source ms; then PARTS x (offset, count)
         private const val HEAD = TABLE + PARTS * 12
@@ -386,8 +386,11 @@ class JitenLexicon private constructor(
          * [bin] and maps that. A failed write still answers (from the heap); the next call tries again.
          */
         fun cached(tsv: File, bin: File): JitenLexicon {
+            // temp files of a write the app was killed in (a live writer's is younger than 10 minutes)
+            bin.absoluteFile.parentFile?.listFiles { f -> f.name.startsWith(bin.name) && f.name.endsWith(".tmp") && f.lastModified() < System.currentTimeMillis() - 600_000 }
+                ?.forEach { it.delete() }
             val source = tsv.length() to tsv.lastModified()
-            if (bin.isFile && sourceOf(bin) == source) runCatching { return map(bin) }
+            if (bin.isFile && (sourceOf(bin) == source || !tsv.exists())) runCatching { return map(bin) } // no tsv: the bin alone
             val lex = tsv.inputStream().use { load(it) }
             return runCatching { lex.write(bin, source); map(bin) }.getOrElse { lex }
         }
