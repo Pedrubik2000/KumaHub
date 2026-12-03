@@ -56,21 +56,25 @@ internal fun hiraRollingHash(s: String): Long {
  * Exact set of 64-bit hashes behind a 4 MB bit filter; most probes miss. C#'s HashSet<long> is a sorted LongArray here
  * (built once, ~8 bytes a key instead of a boxed entry).
  */
-internal class FilteredHashSet(hashes: LongArray) {
-    private val sorted: LongArray = hashes.copyOf().also { it.sort() }
-    private val filter = LongArray((1 shl FilterBits) / 64)
-
-    init {
-        for (h in sorted) {
-            val slot = slot(h)
-            filter[(slot ushr 6).toInt()] = filter[(slot ushr 6).toInt()] or (1L shl (slot and 63).toInt())
+internal class FilteredHashSet(val sorted: java.nio.LongBuffer, val filter: java.nio.LongBuffer) {
+    /** Built from [hashes] (any order); the other constructor takes the two tables as JitenLexicon's file keeps them. */
+    constructor(hashes: LongArray) : this(java.nio.LongBuffer.wrap(hashes.copyOf().also { it.sort() }), java.nio.LongBuffer.wrap(LongArray((1 shl FilterBits) / 64))) {
+        for (k in 0 until sorted.limit()) {
+            val slot = slot(sorted[k])
+            filter.put((slot ushr 6).toInt(), filter[(slot ushr 6).toInt()] or (1L shl (slot and 63).toInt()))
         }
     }
 
     fun contains(hash: Long): Boolean {
         val slot = slot(hash)
-        return (filter[(slot ushr 6).toInt()] and (1L shl (slot and 63).toInt())) != 0L &&
-            java.util.Arrays.binarySearch(sorted, hash) >= 0
+        if ((filter[(slot ushr 6).toInt()] and (1L shl (slot and 63).toInt())) == 0L) return false
+        var lo = 0; var hi = sorted.limit() - 1
+        while (lo <= hi) {
+            val mid = (lo + hi) ushr 1
+            val x = sorted[mid]
+            if (x < hash) lo = mid + 1 else if (x > hash) hi = mid - 1 else return true
+        }
+        return false
     }
 
     private companion object {
@@ -126,14 +130,8 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         analyser.hasCounterSenseLookup = lexicon::hasCounterSenseAvailable
 
         // BuildCompoundHashSet
-        val hashes = LongArray(lexicon.keyCount)
-        var maxLen = 0
-        for (i in 0 until lexicon.keyCount) {
-            val key = lexicon.keyAt(i)
-            hashes[i] = hiraRollingHash(key)
-            if (key.length > maxLen) maxLen = key.length
-        }
-        compoundHashSet = FilteredHashSet(hashes)
+        compoundHashSet = lexicon.compoundHashSet()
+        val maxLen = lexicon.maxLookupKeyLength
         maxLookupKeyLength = maxLen
         hashBasePowers = LongArray(maxLen + 1)
         hashBasePowers[0] = 1

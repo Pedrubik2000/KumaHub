@@ -4,7 +4,16 @@
 package kumahub.jiten
 
 import java.io.BufferedInputStream
+import java.io.File
 import java.io.InputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.CharBuffer
+import java.nio.IntBuffer
+import java.nio.LongBuffer
+import java.nio.ShortBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.StandardOpenOption
 import java.util.zip.GZIPInputStream
 
 /**
@@ -22,38 +31,45 @@ import java.util.zip.GZIPInputStream
  *   per-form frequencies (`WordFormFrequencies`, only for example sentences and direct lookups) and the DeckWord cache.
  *
  * Plus Parser's lookup helpers ([hasLookupWhere], [lookupWithKanaFallback]) and the ten MorphologicalAnalyser callbacks.
- * ponytail: everything sits in primitive arrays on the heap (~95 MB for JMdict + JMnedict in a JVM test); a
- * memory-mapped binary file would take it off the heap if the phone needs it.
+ * Every table is a flat primitive buffer: on the heap after [load] (~95 MB, seconds on a phone), or memory-mapped from
+ * the file [write] makes after [map] / [cached] (open + map, no parsing, off the heap; same results, JitenLexiconBinaryTest).
  */
 class JitenLexicon private constructor(
     // words, ascending id
-    private val wordIds: IntArray,
-    private val posStart: IntArray,
-    private val posTags: ShortArray,
-    private val priStart: IntArray,
-    private val priTags: ShortArray,
-    private val priorityKana: ShortArray,
-    private val priorityKanji: ShortArray,
-    private val flags: ByteArray,
-    private val ranks: IntArray,
-    private val blobStart: IntArray,
-    private val blob: CharArray,
+    private val wordIds: IntBuffer,
+    private val posStart: IntBuffer,
+    private val posTags: ShortBuffer,
+    private val priStart: IntBuffer,
+    private val priTags: ShortBuffer,
+    private val priorityKana: ShortBuffer,
+    private val priorityKanji: ShortBuffer,
+    private val flags: ByteBuffer,
+    private val ranks: IntBuffer,
+    private val blobStart: IntBuffer,
+    private val blob: CharBuffer,
     private val tags: Array<String>,
-    private val tagPos: Array<PartOfSpeech>,
     // lookups, ascending UTF-16 key order
-    private val keyStart: IntArray,
-    private val keyChars: CharArray,
-    private val idStart: IntArray,
-    private val ids: IntArray,
+    private val keyStart: IntBuffer,
+    private val keyChars: CharBuffer,
+    private val idStart: IntBuffer,
+    private val ids: IntBuffer,
     val maxLookupKeyLength: Int,
+    // JitenParser's _compoundHashSet as the file keeps it (sorted hashes + filter bits); null = built from the keys
+    private val compound: Pair<LongBuffer, LongBuffer>?,
 ) {
-    val wordCount: Int get() = wordIds.size
-    val keyCount: Int get() = keyStart.size - 1
+    private val tagPos: Array<PartOfSpeech> = Array(tags.size) { tags[it].toPartOfSpeech() }
+
+    val wordCount: Int get() = wordIds.limit()
+    val keyCount: Int get() = keyStart.limit() - 1
 
     // --- _lookups ---
 
-    fun keyAt(i: Int): String = String(keyChars, keyStart[i], keyStart[i + 1] - keyStart[i])
-    fun idsAt(i: Int): IntArray = ids.copyOfRange(idStart[i], idStart[i + 1])
+    fun keyAt(i: Int): String = text(keyChars, keyStart[i], keyStart[i + 1])
+    fun idsAt(i: Int): IntArray = IntArray(idStart[i + 1] - idStart[i]) { ids[idStart[i] + it] }
+
+    /** The compound hash set JitenParser probes: mapped from the file, else built from every key's hash. */
+    internal fun compoundHashSet(): FilteredHashSet = compound?.let { (sorted, filter) -> FilteredHashSet(sorted, filter) }
+        ?: FilteredHashSet(LongArray(keyCount) { hiraRollingHash(keyAt(it)) })
 
     /** The word ids of a lookup key (C# `_lookups.TryGetValue`), or null. */
     fun lookup(key: String): IntArray? = keyIndex(key).takeIf { it >= 0 }?.let(::idsAt)
@@ -84,7 +100,7 @@ class JitenLexicon private constructor(
 
     // --- words ---
 
-    private fun wordIndex(id: Int): Int = java.util.Arrays.binarySearch(wordIds, id).let { if (it < 0) -1 else it }
+    private fun wordIndex(id: Int): Int = search(wordIds, id)
 
     fun hasWord(id: Int) = wordIndex(id) >= 0
 
@@ -144,7 +160,7 @@ class JitenLexicon private constructor(
         if (i < 0) return null
         val pos = (posStart[i] until posStart[i + 1]).map { tags[posTags[it].toInt()] }
         val pri = (priStart[i] until priStart[i + 1]).map { tags[priTags[it].toInt()] }
-        val record = String(blob, blobStart[i], blobStart[i + 1] - blobStart[i])
+        val record = text(blob, blobStart[i], blobStart[i + 1])
         val tab = record.indexOf('\t')
         val forms = record.substring(0, tab).split(';').mapIndexed { index, f ->
             val type = if (f[0] == 'K') JmDictFormType.KanjiForm else JmDictFormType.KanaForm
@@ -164,6 +180,39 @@ class JitenLexicon private constructor(
     }
 
     private fun tagList(s: String): List<String>? = if (s.isEmpty()) null else s.split(',')
+
+    /** Writes the binary file [map] reads (written to a temp file, then moved into place). */
+    fun write(file: File) {
+        val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
+        val (sorted, filter) = compoundHashSet().let { it.sorted to it.filter }
+        java.io.DataOutputStream(java.io.BufferedOutputStream(tmp.outputStream(), 1 shl 16)).use { out ->
+            val head = ByteBuffer.allocate(HEAD).order(ByteOrder.LITTLE_ENDIAN)
+            head.putLong(MAGIC).putInt(FORMAT).putInt(maxLookupKeyLength)
+            var at = HEAD.toLong()
+            val parts = listOf<Pair<java.nio.Buffer, Int>>(wordIds to 4, posStart to 4, posTags to 2, priStart to 4, priTags to 2,
+                priorityKana to 2, priorityKanji to 2, flags to 1, ranks to 4, blobStart to 4, blob to 2, keyStart to 4, keyChars to 2,
+                idStart to 4, ids to 4, sorted to 8, filter to 8)
+            for ((b, size) in parts) { head.putLong(at).putInt(b.limit()); at = align(at + b.limit().toLong() * size) }
+            val tagBytes = tags.joinToString("\n").toByteArray(Charsets.UTF_8)
+            head.putLong(at).putInt(tagBytes.size)
+            out.write(head.array())
+            var pos = HEAD.toLong()
+            for ((b, size) in parts) {
+                val bytes = ByteBuffer.allocate(b.limit() * size).order(ByteOrder.LITTLE_ENDIAN)
+                when (b) {
+                    is IntBuffer -> for (k in 0 until b.limit()) bytes.putInt(b[k])
+                    is ShortBuffer -> for (k in 0 until b.limit()) bytes.putShort(b[k])
+                    is CharBuffer -> for (k in 0 until b.limit()) bytes.putChar(b[k])
+                    is LongBuffer -> for (k in 0 until b.limit()) bytes.putLong(b[k])
+                    is ByteBuffer -> for (k in 0 until b.limit()) bytes.put(b[k])
+                }
+                out.write(bytes.array()); pos += bytes.capacity()
+                while (pos % 8 != 0L) { out.write(0); pos++ }
+            }
+            out.write(tagBytes)
+        }
+        java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+    }
 
     // --- Parser.cs lookup helpers ---
 
@@ -281,6 +330,57 @@ class JitenLexicon private constructor(
         private val NAME_ONLY_TAGS = setOf("company", "given", "place", "person", "product", "ship", "surname",
             "unclass", "station", "group", "char", "creat", "dei", "doc", "ev", "fem", "fict", "leg", "masc", "myth",
             "obj", "organization", "oth", "relig", "serv", "work", "unc")
+
+        private const val MAGIC = 0x3158454c4e544a4bL // "KJTNLEX1" little-endian
+        private const val FORMAT = 1 // bump when the layout or hiraRollingHash changes: older files are rebuilt
+        private const val PARTS = 18 // 17 tables + the tag names
+        private const val HEAD = 16 + PARTS * 12
+
+        private fun align(at: Long) = (at + 7) and 7L.inv()
+
+        /** Maps a file [write] made (throws when it isn't one, or of another [FORMAT]). The file must not change while mapped. */
+        fun map(file: File): JitenLexicon = FileChannel.open(file.toPath(), StandardOpenOption.READ).use { ch ->
+            // the header is read, not mapped: a wrong file is never mapped (a live mapping blocks its replacement on Windows)
+            val head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).also { while (it.hasRemaining() && ch.read(it) > 0) Unit }
+            require(ch.size() >= HEAD && head.getLong(0) == MAGIC) { "not a jiten lexicon file" }
+            require(head.getInt(8) == FORMAT) { "jiten lexicon file of format ${head.getInt(8)}, not $FORMAT" }
+            val all = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size()).order(ByteOrder.LITTLE_ENDIAN)
+            val maxLen = all.getInt(12)
+            fun part(n: Int, size: Int): ByteBuffer {
+                val at = all.getLong(16 + n * 12); val count = all.getInt(16 + n * 12 + 8)
+                require(at + count.toLong() * size <= ch.size()) { "jiten lexicon file is cut short" }
+                return all.duplicate().position(at.toInt()).limit((at + count.toLong() * size).toInt()).let { (it as ByteBuffer).slice().order(ByteOrder.LITTLE_ENDIAN) }
+            }
+            fun i(n: Int) = part(n, 4).asIntBuffer()
+            fun s(n: Int) = part(n, 2).asShortBuffer()
+            fun c(n: Int) = part(n, 2).asCharBuffer()
+            fun l(n: Int) = part(n, 8).asLongBuffer()
+            val tags = part(17, 1).let { b -> ByteArray(b.remaining()).also { b.get(it) } }.toString(Charsets.UTF_8).split('\n').toTypedArray()
+            JitenLexicon(i(0), i(1), s(2), i(3), s(4), s(5), s(6), part(7, 1), i(8), i(9), c(10), tags, i(11), c(12), i(13), i(14), maxLen, l(15) to l(16))
+        }
+
+        /**
+         * [bin] when it is a current file made from [tsv] (newer than it, same [FORMAT]); else reads [tsv] once, writes [bin] and
+         * maps that. A failed write still answers (from the heap); the next call tries again.
+         */
+        fun cached(tsv: File, bin: File): JitenLexicon {
+            if (bin.isFile && bin.lastModified() >= tsv.lastModified()) runCatching { return map(bin) }
+            val lex = tsv.inputStream().use { load(it) }
+            return runCatching { lex.write(bin); map(bin) }.getOrElse { bin.delete(); lex }
+        }
+
+        private fun text(b: CharBuffer, from: Int, to: Int) = String(CharArray(to - from) { b[from + it] })
+
+        /** java.util.Arrays.binarySearch over a buffer, -1 when absent. */
+        private fun search(b: IntBuffer, v: Int): Int {
+            var lo = 0; var hi = b.limit() - 1
+            while (lo <= hi) {
+                val mid = (lo + hi) ushr 1
+                val x = b[mid]
+                if (x < v) lo = mid + 1 else if (x > v) hi = mid - 1 else return mid
+            }
+            return -1
+        }
 
         /** Reads jiten-lexicon.tsv.gz (gzip or plain). */
         fun load(input: InputStream): JitenLexicon {
@@ -434,9 +534,10 @@ class JitenLexicon private constructor(
             }
             require(k == nKeys) { "lexicon has $k lookup keys, header says $nKeys" }
 
-            return JitenLexicon(wordIds, posStart, posTags.trim(), priStart, priTags.trim(), priorityKana, priorityKanji,
-                flags, ranks, blobStart, blob.trim(), tagList.toTypedArray(), tagList.map { it.toPartOfSpeech() }.toTypedArray(),
-                keyStart, keyChars.trim(), idStart, ids.trim(), maxLen)
+            return JitenLexicon(IntBuffer.wrap(wordIds), IntBuffer.wrap(posStart), ShortBuffer.wrap(posTags.trim()), IntBuffer.wrap(priStart),
+                ShortBuffer.wrap(priTags.trim()), ShortBuffer.wrap(priorityKana), ShortBuffer.wrap(priorityKanji), ByteBuffer.wrap(flags),
+                IntBuffer.wrap(ranks), IntBuffer.wrap(blobStart), CharBuffer.wrap(blob.trim()), tagList.toTypedArray(),
+                IntBuffer.wrap(keyStart), CharBuffer.wrap(keyChars.trim()), IntBuffer.wrap(idStart), IntBuffer.wrap(ids.trim()), maxLen, null)
         }
     }
 
