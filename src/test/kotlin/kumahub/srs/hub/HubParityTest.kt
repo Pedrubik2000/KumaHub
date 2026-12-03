@@ -180,6 +180,9 @@ class HubParityTest {
         d.store.rate(c.id, 3, now = now - 7_200_000L) // an older event appeared (an import): everything again
         assertTrue(d.peer.sync()); assertEquals("ok: sent 3, took 0", d.prefs[PeerSync.LAST_RESULT])
         assertTrue(d.peer.sync()); assertEquals("ok: sent 1, took 0", d.prefs[PeerSync.LAST_RESULT]) // the one inside the margin
+        // the hub lost our epoch (a reset kumapie): the cut upload gets a full answer, so the same sync sends everything
+        d.prefs[PeerSync.SINCE] = JSONObject(d.prefs[PeerSync.SINCE]!!).put("epoch", "gone").toString()
+        assertTrue(d.peer.sync()); assertEquals("ok: sent 3, took 0", d.prefs[PeerSync.LAST_RESULT])
     }
     @Test fun aSwitchToAnotherHubKeepsTheOldPairingUntilAllowedThenSyncsOnce() {
         val old = hub("old.json"); val new = hub("new.json", auto = false)

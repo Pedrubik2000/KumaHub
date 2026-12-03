@@ -287,9 +287,10 @@ class PeerSync(
             // of other devices too, so a changed key set sends no since (one full answer)
             val keySet = keys.values.toSortedSet().hashCode()
             val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
+            val keyed = List(events.length()) { events.getJSONObject(it) } // only rows with a key ever go to the hub
             // upload only the events from the last cut on while the hub holds every older one (kumapie's DeviceSince.eventsToSend):
             // same hub and keys (since), and no older event appeared or went here since (an import, a deleted card)
-            val upto = since?.optLong("upto", 0L)?.takeIf { it > 0 && older(mine, it) == since.optString("older") }
+            val upto = since?.optLong("upto", 0L)?.takeIf { it > 0 && older(keyed, it) == since.optString("older") }
             val upload = if (upto == null) events else JSONArray().also { o -> for (i in 0 until events.length()) events.getJSONObject(i).takeIf { it.getLong("id") >= upto }?.let(o::put) }
             val cut = Srs.newId(System.currentTimeMillis() - UPLOAD_MARGIN_MS) / 1000 * 1000
             val cache = partsCache?.let { f -> partsMem?.takeIf { it.first == f }?.second ?: f.takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText(Charsets.UTF_8)) }.getOrNull() }?.also { partsMem = f to it } }
@@ -317,6 +318,8 @@ class PeerSync(
             if (a.status != 200) error(String(a.body).ifBlank { "kumapie answered ${a.status}" })
             check(verify(secret, a.body, a.sig)) { "wrong signature from kumapie: pair again" }
             val answer = JSONObject(String(a.body))
+            // a cut upload answered in full: the hub lost our epoch (reset, another kumapie): send everything now, not one sync late
+            if (upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return sync() }
             partsCache?.let { f -> fullParts(answer, sent, f) }
             prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
             // kumapie's FSRS parameters, as its own devices take them (DeviceFiles.takeFsrs): same revlog, same schedule.
@@ -349,7 +352,7 @@ class PeerSync(
             // only now: a sync that failed above must get the same events again next time
             answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet)
                 // a cut only after a partial answer: the hub took our epoch, so it is the store that holds what we sent (a reset hub = all again)
-                .apply { if (answer.optBoolean("partial")) put("upto", cut).put("older", older(mine, cut)) }.toString()) }
+                .apply { if (answer.optBoolean("partial")) put("upto", cut).put("older", older(keyed + take.map { it.first }, cut)) }.toString()) }
             say("ok: sent ${upload.length()}, took ${take.size}")
             log("sync with kumapie ok: sent ${upload.length()} of ${events.length()}, took ${take.size}")
             true
