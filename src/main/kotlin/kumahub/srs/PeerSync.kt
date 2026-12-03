@@ -339,7 +339,8 @@ class PeerSync(
             // Rebuilding the known + marked lists costs ~0.3 s (18 k words): skip it when nothing they're built from changed since the
             // last time in this process: same hub epoch and event count, same part versions, known time, FSRS, shared list and own marks.
             val sig = answer.optJSONObject("seq")?.takeIf { answer.has("parts") }?.let { q ->
-                listOf(hub(), q.optString("epoch"), q.optLong("top"), answer.optJSONObject("parts"), answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time"),
+                // a partial answer's known words come from `reviewed` (its version is in parts), not the events: new events alone change nothing
+                listOf(hub(), q.optString("epoch"), if (answer.optBoolean("partial")) -1L else q.optLong("top"), answer.optJSONObject("parts"), answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time"),
                     answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG), answer.has("known"), store.sharedTime(), store.myMarks().hashCode()).toString()
             }
             if ((answer.has("events") || answer.has("known")) && (sig == null || sig != knownSig)) {

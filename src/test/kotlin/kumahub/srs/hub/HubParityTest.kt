@@ -224,6 +224,17 @@ class HubParityTest {
         assertTrue(f.lastModified() != 1_000_000L, "a new event is written")
         assertEquals(2, HubStore(f, "hub").merge(file("x")).getJSONArray("events").length())
     }
+    @Test fun reviewedGetsANewVersionOnlyWhenItsKeysChange() {
+        val h = HubStore(File(dir, "rev.json"), "hub")
+        fun ev(id: Long, key: String, ease: Int) = JSONObject().put("id", id).put("key", key).put("time", id).put("ease", ease).put("device", "Tab")
+        fun ver(events: JSONArray) = h.merge(file("Tab").put("events", events)).getJSONObject("parts").getLong("w:reviewed")
+        val cat = "ja|猫	ねこ"; val dog = "ja|犬	いぬ"
+        val v1 = ver(JSONArray().put(ev(1, cat, 3)))
+        assertEquals(v1, ver(JSONArray().put(ev(2, cat, 4))), "a second rating of a reviewed card: same list, same version")
+        val v2 = ver(JSONArray().put(ev(3, dog, 3)))
+        assertTrue(v2 > v1, "a new reviewed key: a new version")
+        assertTrue(ver(JSONArray().put(ev(4, dog, 0))) > v2, "an undo that takes the key out: a new version")
+    }
     @Test fun aClientWithSinceGetsOnlyTheNewEventsAndTheSameKnownWords() {
         val f = File(dir, "since.json")
         var h = HubStore(f, "hub")

@@ -185,10 +185,11 @@ class HubStore(
         if (!same(newKnown, known)) partVer["w:known"] = ++verTop
         if (!same(newStreams, streams)) partVer["w:streams"] = ++verTop
         if (newPersonal.size != personal.size || newPersonal.any { (k, v) -> personal[k] !== v }) partVer["w:personal"] = ++verTop
-        if (added > 0) partVer["w:reviewed"] = ++verTop
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) { arrival += e.getLong("id"); reviewedCache = null }
+        // a new version only when the set of reviewed keys changed: a rating of a card already reviewed leaves it (and clients keep theirs)
+        if (added > 0) reviewedNow().let { now -> if (now.toString() != reviewedLast?.toString()) { partVer["w:reviewed"] = ++verTop; reviewedLast = now }; reviewedCache = now }
         // a store that couldn't be written may come back shorter: a new epoch, so no client trusts a seq from this one
         if (changed) try { save() } catch (e: Exception) { epoch = newEpoch(); throw e }
         return answer(added, since)
@@ -284,6 +285,7 @@ class HubStore(
 
     /** Keys with a standing rating after undos (ease 0 takes back the one before), as Srs.replay sees them: never null there. */
     private var reviewedCache: JSONArray? = null // rebuilt only when an event arrives
+    private var reviewedLast: JSONArray? = null // the list w:reviewed's version stands for (this process; null = bump on the first change)
 
     private fun reviewed(): JSONArray = reviewedCache ?: reviewedNow().also { reviewedCache = it }
 
