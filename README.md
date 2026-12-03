@@ -7,6 +7,9 @@ git submodule and includes it as the Gradle module `:kumahub`.
 
 - `kumahub.jiten`: the Kotlin port of Jiten's Japanese splitter (parser, analyser, deconjugator), plus
   `SudachiSystem` (Sudachi system dictionaries loaded once per path). Resources in `src/main/resources/jiten/`.
+- `kumahub.chardict`: per-series character dictionaries (port of Bee's builder, MIT, `NOTICE.md`):
+  `CharacterDictionaryBuilder.buildForWork(anilistId, "ANIME"|"MANGA", dictTitle)` → Yomitan zip bytes of the work
+  and its prequels (never sequels). The face matcher stays in each app.
 - `kumahub.srs.Fsrs6`: the FSRS-6 scheduler.
 - `kumahub.srs.Srs`: the review store (cards, revlog, exposures, outbox, known-word layers) over the `SqlDb`
   interface; `JdbcSqlDb` is its java.sql implementation (the app brings the sqlite-jdbc driver).
