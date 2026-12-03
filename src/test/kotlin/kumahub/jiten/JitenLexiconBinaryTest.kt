@@ -69,6 +69,11 @@ class JitenLexiconBinaryTest {
         val bad = File(dir, "bad.bin").apply { writeBytes(ByteArray(64)); setLastModified(tsv.lastModified() + 1000) }
         assertEquals(3, JitenLexicon.cached(tsv, bad).keyCount)
         assertEquals(3, JitenLexicon.map(bad).keyCount)
+        // the tsv replaced by another one with an OLDER date: still rebuilt (the header keeps the tsv's length and date)
+        val other = File(dir, "other.bin")
+        JitenLexicon.cached(tsv, other)
+        tsv.writeText(tiny.replace("L	たべる	200\n", "").replace("keys 3", "keys 2")); tsv.setLastModified(1_000_000_000L)
+        assertEquals(2, JitenLexicon.cached(tsv, File(dir, "other2.bin").also { other.copyTo(it) }).keyCount)
     }
 
     @Test fun theRealLexiconMapsAsItParses() {

@@ -181,13 +181,16 @@ class JitenLexicon private constructor(
 
     private fun tagList(s: String): List<String>? = if (s.isEmpty()) null else s.split(',')
 
-    /** Writes the binary file [map] reads (written to a temp file, then moved into place). */
-    fun write(file: File) {
-        val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
+    /**
+     * Writes the binary file [map] reads: to a temp file of its own, then moved into place. [source] = (length, ms) of the
+     * tsv it came from, kept in the header for [cached].
+     */
+    fun write(file: File, source: Pair<Long, Long> = 0L to 0L) {
+        val tmp = File.createTempFile(file.name, ".tmp", file.absoluteFile.parentFile) // one per writer: two at once never mix
         val (sorted, filter) = compoundHashSet().let { it.sorted to it.filter }
-        java.io.DataOutputStream(java.io.BufferedOutputStream(tmp.outputStream(), 1 shl 16)).use { out ->
+        try { java.io.BufferedOutputStream(tmp.outputStream(), 1 shl 16).use { out ->
             val head = ByteBuffer.allocate(HEAD).order(ByteOrder.LITTLE_ENDIAN)
-            head.putLong(MAGIC).putInt(FORMAT).putInt(maxLookupKeyLength)
+            head.putLong(MAGIC).putInt(FORMAT).putInt(maxLookupKeyLength).putLong(source.first).putLong(source.second)
             var at = HEAD.toLong()
             val parts = listOf<Pair<java.nio.Buffer, Int>>(wordIds to 4, posStart to 4, posTags to 2, priStart to 4, priTags to 2,
                 priorityKana to 2, priorityKanji to 2, flags to 1, ranks to 4, blobStart to 4, blob to 2, keyStart to 4, keyChars to 2,
@@ -197,21 +200,27 @@ class JitenLexicon private constructor(
             head.putLong(at).putInt(tagBytes.size)
             out.write(head.array())
             var pos = HEAD.toLong()
+            val chunk = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN) // 64 KB at a time: no table-sized copy on the heap
+            fun room(n: Int) { if (chunk.remaining() < n) { out.write(chunk.array(), 0, chunk.position()); (chunk as java.nio.Buffer).clear() } }
             for ((b, size) in parts) {
-                val bytes = ByteBuffer.allocate(b.limit() * size).order(ByteOrder.LITTLE_ENDIAN)
-                when (b) {
-                    is IntBuffer -> for (k in 0 until b.limit()) bytes.putInt(b[k])
-                    is ShortBuffer -> for (k in 0 until b.limit()) bytes.putShort(b[k])
-                    is CharBuffer -> for (k in 0 until b.limit()) bytes.putChar(b[k])
-                    is LongBuffer -> for (k in 0 until b.limit()) bytes.putLong(b[k])
-                    is ByteBuffer -> for (k in 0 until b.limit()) bytes.put(b[k])
+                for (k in 0 until b.limit()) {
+                    room(size)
+                    when (b) {
+                        is IntBuffer -> chunk.putInt(b[k])
+                        is ShortBuffer -> chunk.putShort(b[k])
+                        is CharBuffer -> chunk.putChar(b[k])
+                        is LongBuffer -> chunk.putLong(b[k])
+                        is ByteBuffer -> chunk.put(b[k])
+                    }
                 }
-                out.write(bytes.array()); pos += bytes.capacity()
-                while (pos % 8 != 0L) { out.write(0); pos++ }
+                pos += b.limit().toLong() * size
+                while (pos % 8 != 0L) { room(1); chunk.put(0.toByte()); pos++ }
             }
+            out.write(chunk.array(), 0, chunk.position())
             out.write(tagBytes)
         }
-        java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } finally { tmp.delete() }
     }
 
     // --- Parser.cs lookup helpers ---
@@ -332,24 +341,29 @@ class JitenLexicon private constructor(
             "obj", "organization", "oth", "relig", "serv", "work", "unc")
 
         private const val MAGIC = 0x3158454c4e544a4bL // "KJTNLEX1" little-endian
-        private const val FORMAT = 1 // bump when the layout or hiraRollingHash changes: older files are rebuilt
+        // bump when the layout, hiraRollingHash or FilteredHashSet's FilterBits change: older files are rebuilt
+        private const val FORMAT = 1
         private const val PARTS = 18 // 17 tables + the tag names
-        private const val HEAD = 16 + PARTS * 12
+        private const val TABLE = 32 // magic, format, max key length, source length, source ms; then PARTS x (offset, count)
+        private const val HEAD = TABLE + PARTS * 12
 
         private fun align(at: Long) = (at + 7) and 7L.inv()
 
         /** Maps a file [write] made (throws when it isn't one, or of another [FORMAT]). The file must not change while mapped. */
         fun map(file: File): JitenLexicon = FileChannel.open(file.toPath(), StandardOpenOption.READ).use { ch ->
             // the header is read, not mapped: a wrong file is never mapped (a live mapping blocks its replacement on Windows)
-            val head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN).also { while (it.hasRemaining() && ch.read(it) > 0) Unit }
+            val head = ByteBuffer.allocate(TABLE).order(ByteOrder.LITTLE_ENDIAN).also { while (it.hasRemaining() && ch.read(it) > 0) Unit }
             require(ch.size() >= HEAD && head.getLong(0) == MAGIC) { "not a jiten lexicon file" }
             require(head.getInt(8) == FORMAT) { "jiten lexicon file of format ${head.getInt(8)}, not $FORMAT" }
             val all = ch.map(FileChannel.MapMode.READ_ONLY, 0, ch.size()).order(ByteOrder.LITTLE_ENDIAN)
             val maxLen = all.getInt(12)
             fun part(n: Int, size: Int): ByteBuffer {
-                val at = all.getLong(16 + n * 12); val count = all.getInt(16 + n * 12 + 8)
+                val at = all.getLong(TABLE + n * 12); val count = all.getInt(TABLE + n * 12 + 8)
                 require(at + count.toLong() * size <= ch.size()) { "jiten lexicon file is cut short" }
-                return all.duplicate().position(at.toInt()).limit((at + count.toLong() * size).toInt()).let { (it as ByteBuffer).slice().order(ByteOrder.LITTLE_ENDIAN) }
+                // through Buffer: ByteBuffer.position(int) / limit(int) compiled on JDK 9+ don't exist before Android 14
+                val b = all.duplicate()
+                (b as java.nio.Buffer).position(at.toInt()).limit((at + count.toLong() * size).toInt())
+                return b.slice().order(ByteOrder.LITTLE_ENDIAN)
             }
             fun i(n: Int) = part(n, 4).asIntBuffer()
             fun s(n: Int) = part(n, 2).asShortBuffer()
@@ -359,14 +373,23 @@ class JitenLexicon private constructor(
             JitenLexicon(i(0), i(1), s(2), i(3), s(4), s(5), s(6), part(7, 1), i(8), i(9), c(10), tags, i(11), c(12), i(13), i(14), maxLen, l(15) to l(16))
         }
 
+        /** The (length, ms) of the tsv [bin] was written from (0 to 0 = none, or not a lexicon file). */
+        private fun sourceOf(bin: File): Pair<Long, Long> = runCatching {
+            FileChannel.open(bin.toPath(), StandardOpenOption.READ).use { ch ->
+                val h = ByteBuffer.allocate(TABLE).order(ByteOrder.LITTLE_ENDIAN).also { while (it.hasRemaining() && ch.read(it) > 0) Unit }
+                if (h.getLong(0) == MAGIC && h.getInt(8) == FORMAT) h.getLong(16) to h.getLong(24) else 0L to 0L
+            }
+        }.getOrDefault(0L to 0L)
+
         /**
-         * [bin] when it is a current file made from [tsv] (newer than it, same [FORMAT]); else reads [tsv] once, writes [bin] and
-         * maps that. A failed write still answers (from the heap); the next call tries again.
+         * [bin] when it was written from this very [tsv] (same length and date, same [FORMAT]); else reads [tsv] once, writes
+         * [bin] and maps that. A failed write still answers (from the heap); the next call tries again.
          */
         fun cached(tsv: File, bin: File): JitenLexicon {
-            if (bin.isFile && bin.lastModified() >= tsv.lastModified()) runCatching { return map(bin) }
+            val source = tsv.length() to tsv.lastModified()
+            if (bin.isFile && sourceOf(bin) == source) runCatching { return map(bin) }
             val lex = tsv.inputStream().use { load(it) }
-            return runCatching { lex.write(bin); map(bin) }.getOrElse { bin.delete(); lex }
+            return runCatching { lex.write(bin, source); map(bin) }.getOrElse { lex }
         }
 
         private fun text(b: CharBuffer, from: Int, to: Int) = String(CharArray(to - from) { b[from + it] })
