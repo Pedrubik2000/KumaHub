@@ -1137,21 +1137,6 @@ internal fun MorphologicalAnalyser.repairFusedInterjectionParticle(words: Mutabl
     return result ?: wordInfos
 }
 
-/** A trailing run of ≥2 identical small vowels (ぇぇぇ) is expressive elongation, not part of a word. Returns coreLen, or null for false. */
-private fun isTrailingSmallVowelRun(text: String): Int? {
-    val smallVowels = "ぁぃぅぇぉ"
-    var i = text.length - 1
-    var runChar = '\u0000'
-    var runCount = 0
-    while (i >= 0 && smallVowels.indexOf(text[i]) >= 0 && (runCount == 0 || text[i] == runChar)) {
-        runChar = text[i]
-        runCount++
-        i--
-    }
-    val coreLen = i + 1
-    return if (runCount >= 2 && coreLen >= 1) coreLen else null
-}
-
 private val CaseParticles: Set<String> =
     linkedSetOf("に", "を", "が", "へ", "で", "と", "は", "も", "か", "から", "より", "まで", "の")
 

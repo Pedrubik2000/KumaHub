@@ -1592,25 +1592,8 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
     return if (changed) result!! else source
 }
 
-// DeconjugatesToVerbInLookup: only ProcessSpecialCases (C# line 2247, the other half) calls it.
-@Suppress("unused")
-private fun MorphologicalAnalyser.deconjugatesToVerbInLookup(surface: String): Boolean {
-    val lookup = hasVerbOrAdjectiveLookup ?: return false
-    for (f in Deconjugator.instance.deconjugate(normalizeToHiragana(surface)))
-        if (f.tags.any { it.startsWith("v") } && lookup(f.text)) return true
-    return false
-}
-
-// Stricter than DeconjugatesToVerbInLookup so plain ichidan negatives (聞こえない, 信用ない) stay split.
-// Only ProcessSpecialCases (C# line 2262, the other half) calls it.
-@Suppress("unused")
-private fun MorphologicalAnalyser.deconjugatesToCausativeOrPassiveVerb(surface: String): Boolean {
-    val lookup = hasVerbOrAdjectiveLookup ?: return false
-    for (f in Deconjugator.instance.deconjugate(normalizeToHiragana(surface)))
-        if (f.tags.any { it.startsWith("v") } && lookup(f.text) && f.process.any { "causative" in it || "passive" in it })
-            return true
-    return false
-}
+// C# lines 1787 / 1797 DeconjugatesToVerbInLookup, DeconjugatesToCausativeOrPassiveVerb: only the other half calls them,
+// so they live in RepairStages2.kt (*_p2).
 
 /** さっき loses its き to a following きみ (さっきみごと → さっ|きみ|ごと); み rejoins the next token when that attests. */
 internal fun MorphologicalAnalyser.repairSakkiMoraTheft(words: MutableList<WordInfo>): MutableList<WordInfo> =
@@ -1785,16 +1768,4 @@ private fun MorphologicalAnalyser.retokeniseBlobs(blobs: List<String>): Map<Stri
     return memo
 }
 
-/** なく belongs to a bound auxiliary verb stem after a て-form (出て+こ+なく), not to a following なった. */
-// Only ProcessSpecialCases (C# line 2672, the other half) calls it.
-@Suppress("unused")
-private fun isBoundAuxiliaryNegative(w1: WordInfo, emitted: List<WordInfo>): Boolean {
-    if (w1.text != "なく" || emitted.size < 2) return false
-
-    val stem = emitted[emitted.size - 1]
-    if (stem.partOfSpeech != PartOfSpeech.Verb || !stem.hasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant))
-        return false
-
-    val teForm = emitted[emitted.size - 2]
-    return teForm.text.endsWith('て') || teForm.text.endsWith('で')
-}
+// C# line 2009 IsBoundAuxiliaryNegative: only the other half calls it, so it lives in RepairStages2.kt (*_p2).
