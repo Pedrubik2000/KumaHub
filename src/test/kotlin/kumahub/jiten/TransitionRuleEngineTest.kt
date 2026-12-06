@@ -1,5 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Tests/TransitionRuleEngineTests.cs
-// Left out: the diagnostics test (diagnostics aren't ported) and the CandidateSelectionResult tests (Scoring).
 package kumahub.jiten
 
 import kumahub.jiten.PartOfSpeech as P
@@ -10,9 +8,6 @@ import org.junit.Test
 
 @Suppress("FunctionName", "UNUSED_VARIABLE")
 class TransitionRuleEngineTest {
-    // -----------------------------------------------------------------------
-    // Helpers
-    // -----------------------------------------------------------------------
 
     private fun w(text: String, pos: P, dictForm: String? = null, section1: PartOfSpeechSection = PartOfSpeechSection.None) =
         SentenceWord(WordInfo().apply {
@@ -27,13 +22,10 @@ class TransitionRuleEngineTest {
 
     private fun texts(words: List<SentenceWord>) = words.map { it.word.text }
 
-    // Lookup that always returns false (no merge possible)
     private val NoLookup: (String) -> Boolean = { false }
 
-    // Lookup that returns true for a given merged form
     private fun withLookup(merged: String): (String) -> Boolean = { it == merged }
 
-    /** C#'s FormCandidate(word, form, 0, formText): the window takes its word and form directly. */
     private class Candidate(val word: JmDictWord, val form: JmDictWordForm)
 
     private fun makeCandidate(formText: String, vararg pos: String) = Candidate(
@@ -57,9 +49,6 @@ class TransitionRuleEngineTest {
         return bonus to rules
     }
 
-    // -----------------------------------------------------------------------
-    // Phase 1: leading-aux-strip
-    // -----------------------------------------------------------------------
 
     @Test fun LeadingAuxStrip_RemovesSingleLeadingVerbOnlyAux() {
         val words = sentence(w("られる", P.Auxiliary, "られる"))
@@ -68,7 +57,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun LeadingAuxStrip_RemovesAllLeadingVerbAttachingAux() {
-        // られる ます → both stripped
         val words = sentence(
             w("られる", P.Auxiliary, "られる"),
             w("ます", P.Auxiliary, "ます"))
@@ -77,7 +65,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun LeadingAuxStrip_RemovesLeadingVerbOrAdjAux() {
-        // た at sentence start → stripped
         val words = sentence(
             w("た", P.Auxiliary, "た"),
             w("食べる", P.Verb, "食べる"))
@@ -86,7 +73,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun LeadingAuxStrip_DoesNotRemoveNonVerbAttachingAux() {
-        // An auxiliary not in the aux dict forms should NOT be stripped
         val words = sentence(w("だ", P.Auxiliary, "だ"))
         TransitionRuleEngine.applyHardRules(words, NoLookup)
         assertEquals(1, words.size)
@@ -100,12 +86,8 @@ class TransitionRuleEngineTest {
         assertEquals(listOf("食べる", "られる"), texts(words))
     }
 
-    // -----------------------------------------------------------------------
-    // Phase 2a: aux-must-follow-verb (VerbOnlyAuxDictForms)
-    // -----------------------------------------------------------------------
 
     @Test fun AuxMustFollowVerb_RemovesAuxAfterParticle() {
-        // 本/Noun + を/Particle + られる/Aux → られる removed
         val words = sentence(
             w("本", P.Noun),
             w("を", P.Particle),
@@ -123,7 +105,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun AuxMustFollowVerb_KeepsAuxAfterAux() {
-        // Verb + causative-aux + passive-aux — られる follows an Auxiliary, which is valid
         val words = sentence(
             w("食べ", P.Verb),
             w("させ", P.Auxiliary, "させる"),
@@ -133,12 +114,10 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun AuxMustFollowVerb_MergesWhenLookupSucceeds() {
-        // 食べ + られる → 食べられる (valid compound)
         val words = sentence(
             w("食べ", P.Verb),
             w("られる", P.Auxiliary, "られる"))
 
-        // Artificially make the rule fail by giving prev POS = Noun
         words[0] = SentenceWord(WordInfo().apply {
             text = "本"
             dictionaryForm = "本"
@@ -152,12 +131,8 @@ class TransitionRuleEngineTest {
         assertEquals(P.Noun, words[0].word.partOfSpeech)
     }
 
-    // -----------------------------------------------------------------------
-    // Phase 2b: verb-or-adj-aux-must-follow-content (VerbOrAdjAuxDictForms)
-    // -----------------------------------------------------------------------
 
     @Test fun VerbOrAdjAuxMustFollowContent_RemovesAfterParticle() {
-        // で + た → た removed
         val words = sentence(
             w("で", P.Particle),
             w("た", P.Auxiliary, "た"))
@@ -166,7 +141,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun VerbOrAdjAuxMustFollowContent_KeepsAfterIAdj() {
-        // 美味しかっ/IAdjective + た/Aux → kept
         val words = sentence(
             w("美味しかっ", P.IAdjective),
             w("た", P.Auxiliary, "た"))
@@ -177,14 +151,11 @@ class TransitionRuleEngineTest {
     @Test fun VerbOrAdjAuxMustFollowContent_KeepsAfterVerb() {
         val words = sentence(
             w("飲ん", P.Verb),
-            w("だ", P.Auxiliary, "た")) // だ is surface form of た
+            w("だ", P.Auxiliary, "た"))
         TransitionRuleEngine.applyHardRules(words, NoLookup)
         assertEquals(listOf("飲ん", "だ"), texts(words))
     }
 
-    // -----------------------------------------------------------------------
-    // Phase 3: counter-must-follow-numberlike
-    // -----------------------------------------------------------------------
 
     @Test fun Counter_AtSentenceStart_ReclassifiedAsNoun() {
         val words = sentence(w("個", P.Counter, "個"))
@@ -223,12 +194,8 @@ class TransitionRuleEngineTest {
         assertEquals(P.Noun, words[0].word.partOfSpeech)
     }
 
-    // -----------------------------------------------------------------------
-    // Phase 4: sfp-must-be-near-clause-end
-    // -----------------------------------------------------------------------
 
     @Test fun Sfp_FollowedByContentWord_MergedOrRemoved() {
-        // 食べる + よ(SFP) + 明日(Noun) → よ should be merged/removed
         val words = sentence(
             w("食べる", P.Verb),
             w("よ", P.Particle, "よ", PartOfSpeechSection.SentenceEndingParticle),
@@ -246,7 +213,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun Sfp_FollowedByAnotherParticle_Preserved() {
-        // よ + ね → both are SFPs, valid chain
         val words = sentence(
             w("行く", P.Verb),
             w("よ", P.Particle, "よ", PartOfSpeechSection.SentenceEndingParticle),
@@ -265,7 +231,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun Sfp_MergesWithPrevious_WhenLookupSucceeds() {
-        // 食べ + よ(SFP) + 明日(Noun) → 食べよ exists in lookups → merged
         val words = sentence(
             w("食べ", P.Verb),
             w("よ", P.Particle, "よ", PartOfSpeechSection.SentenceEndingParticle),
@@ -286,9 +251,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun Sfp_MergesWithNounPrev_PreservesNounPos_NotForcedToVerb() {
-        // SFP merge must inherit the predecessor's POS, not force P.Verb.
-        // Previous word is a Noun; the merged token must remain a Noun.
-        // The noun is not clause-initial: a clause-initial noun + よ is a vocative and stays split.
         val words = sentence(
             w("古い", P.IAdjective),
             w("本", P.Noun),
@@ -303,7 +265,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun Sfp_ClauseInitialNounYo_IsVocative_NotMerged() {
-        // 主よどうか…: merging would fabricate the imperative of a verb 主る.
         val words = sentence(
             w("主", P.Noun),
             w("よ", P.Particle, "よ", PartOfSpeechSection.SentenceEndingParticle),
@@ -314,7 +275,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun Sfp_AtSentenceStart_FollowedByContent_Removed() {
-        // よ(SFP) + 食べる(Verb) at start → leading-aux-strip doesn't apply (not aux), but SFP rule fires
         val words = sentence(
             w("よ", P.Particle, "よ", PartOfSpeechSection.SentenceEndingParticle),
             w("食べる", P.Verb))
@@ -332,7 +292,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun Sfp_NonSentenceEndingParticle_MidClause_NotAffected() {
-        // Case-marking particle を mid-clause → rule should NOT fire
         val words = sentence(
             w("本", P.Noun),
             w("を", P.Particle, "を", PartOfSpeechSection.CaseMarkingParticle),
@@ -342,8 +301,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun Sfp_AfterAuxiliary_FollowedByContent_Preserved() {
-        // だ(Aux) + な(SFP) + 気をつける(Verb) → な must be preserved (valid terminal sub-clause expression)
-        // This prevents "だな" from being incorrectly re-merged when Sudachi misparsed だな as 棚
         val words = sentence(
             w("だ", P.Auxiliary),
             w("な", P.Particle, "な", PartOfSpeechSection.SentenceEndingParticle),
@@ -352,9 +309,6 @@ class TransitionRuleEngineTest {
         assertEquals(listOf("だ", "な", "気をつける"), texts(words))
     }
 
-    // -----------------------------------------------------------------------
-    // Phase 5: prefix-must-precede-content
-    // -----------------------------------------------------------------------
 
     @Test fun Prefix_AtSentenceEnd_ReclassifiedAsNoun() {
         val words = sentence(w("御", P.Prefix))
@@ -387,9 +341,6 @@ class TransitionRuleEngineTest {
         assertEquals(P.Prefix, words[0].word.partOfSpeech)
     }
 
-    // -----------------------------------------------------------------------
-    // Soft rules: synergies
-    // -----------------------------------------------------------------------
 
     @Test fun NounParticleSynergy_FiresWhenNounFollowedByCommonParticle() {
         val candidate = makeCandidate("本", "n")
@@ -440,9 +391,6 @@ class TransitionRuleEngineTest {
         assertTrue("verb-sentence-final-synergy" in rules)
     }
 
-    // -----------------------------------------------------------------------
-    // Soft rules: penalties
-    // -----------------------------------------------------------------------
 
     @Test fun SingleKanaPenalty_FiresIndependentlyForLeftAndRight() {
         val candidate = makeCandidate("あ", "n")
@@ -491,24 +439,17 @@ class TransitionRuleEngineTest {
         assertFalse("particle-particle-penalty-right" in rules)
     }
 
-    // -----------------------------------------------------------------------
-    // Soft rules: combined scenarios
-    // -----------------------------------------------------------------------
 
     @Test fun NounWithParticleAndCopula_BothSynergiesFire() {
-        // na-adjective followed by な gets both noun-like synergies if context matches
         val candidate = makeCandidate("静か", "adj-na")
         val window = makeWindow(candidate,
             nextPOS = listOf(P.Particle), nextText = "な")
 
         val (bonus, rules) = evaluateSoftRules(window)
-        // CandidateIsNounLike matches adj-na, NextIsCommonParticle does NOT match (な not in CommonParticles)
-        // But NextIsNaConnector matches
         assertTrue("na-adj-connector-synergy" in rules)
     }
 
     @Test fun NoDaSynergy_FiresWhenVerbPrecedesNoFollowedByDa() {
-        // 行くのだ — verb + の + だ → explanatory pattern
         val candidate = makeCandidate("の", "prt")
         val window = makeWindow(candidate,
             prevPOS = listOf(P.Verb), prevText = "行く",
@@ -520,7 +461,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun NoDaSynergy_FiresWithAuxPrevAndDesuNext() {
-        // 食べているのです — auxiliary (いる) + の + です
         val candidate = makeCandidate("の", "prt")
         val window = makeWindow(candidate,
             prevPOS = listOf(P.Auxiliary), prevText = "いる",
@@ -532,7 +472,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun NoDaSynergy_FiresWithIAdjPrev() {
-        // 寒いのだ — i-adjective + の + だ
         val candidate = makeCandidate("の", "prt")
         val window = makeWindow(candidate,
             prevPOS = listOf(P.IAdjective), prevText = "寒い",
@@ -544,7 +483,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun NoDaSynergy_DoesNotFireForPossessiveNo() {
-        // 私のだ — noun + の + だ (possessive, not explanatory)
         val candidate = makeCandidate("の", "prt")
         val window = makeWindow(candidate,
             prevPOS = listOf(P.Noun), prevText = "私",
@@ -555,7 +493,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun NoDaSynergy_DoesNotFireWithoutCopulaNext() {
-        // 行くのに — の followed by に, not copula
         val candidate = makeCandidate("の", "prt")
         val window = makeWindow(candidate,
             prevPOS = listOf(P.Verb), prevText = "行く",
@@ -565,9 +502,6 @@ class TransitionRuleEngineTest {
         assertFalse("no-da-synergy" in rules)
     }
 
-    // -----------------------------------------------------------------------
-    // Soft rules: predicate-explanatory-n-synergy
-    // -----------------------------------------------------------------------
 
     @Test fun PredicateExplanatoryN_FiresForVerbBeforeNda() {
         val candidate = makeCandidate("できる", "v1")
@@ -621,9 +555,6 @@ class TransitionRuleEngineTest {
         assertTrue("predicate-explanatory-n-synergy" in rules)
     }
 
-    // -----------------------------------------------------------------------
-    // Soft rules: conjunctive-particle-verb-link
-    // -----------------------------------------------------------------------
 
     @Test fun ConjunctiveParticleVerbLink_FiresForVerbBeforeTo() {
         val candidate = makeCandidate("行く", "v5k")
@@ -673,9 +604,6 @@ class TransitionRuleEngineTest {
         assertFalse("conjunctive-particle-verb-link" in rules)
     }
 
-    // -----------------------------------------------------------------------
-    // Soft rules: na-adj-no-connector-penalty
-    // -----------------------------------------------------------------------
 
     @Test fun NaAdjNoConnectorPenalty_FiresWhenFollowedByVerb() {
         val candidate = makeCandidate("静か", "adj-na")
@@ -730,7 +658,6 @@ class TransitionRuleEngineTest {
     }
 
     @Test fun NaAdjNoConnectorPenalty_CombinesWithConnectorSynergy() {
-        // な follows → synergy fires (+30), penalty does NOT fire
         val candidate = makeCandidate("好き", "adj-na")
         val window = makeWindow(candidate, nextText = "な")
 
@@ -751,13 +678,7 @@ class TransitionRuleEngineTest {
         assertTrue(rules.isEmpty())
     }
 
-    // -----------------------------------------------------------------------
-    // HasApplicableSoftRules
-    // -----------------------------------------------------------------------
 
-    // -----------------------------------------------------------------------
-    // Soft rules: adverb-na-adj-synergy
-    // -----------------------------------------------------------------------
 
     @Test fun AdverbNaAdjSynergy_FiresWhenAdverbFollowedByNaAdj() {
         val candidate = makeCandidate("とても", "adv")
@@ -786,9 +707,6 @@ class TransitionRuleEngineTest {
         assertFalse("adverb-na-adj-synergy" in rules)
     }
 
-    // -----------------------------------------------------------------------
-    // Soft rules: verb-after-quotation-to-synergy
-    // -----------------------------------------------------------------------
 
     @Test fun VerbAfterQuotationTo_FiresWhenVerbFollowsToParticle() {
         val candidate = makeCandidate("思う", "v5u")

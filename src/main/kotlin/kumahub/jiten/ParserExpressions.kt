@@ -1,22 +1,10 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Parser.cs lines 3973-4943
-// (CombineNounCompounds, TryCombineNounVerbStemCompound, CombineExpressions(InSentence), the expression lookup gates,
-// IsExpressionBoundaryTheft, CleanSentenceTokens, ApplyMisparseGates, ExcludeFinalMisparses, Concat*)
-//
-// Conventions (see JitenParser.kt): `internal fun JitenParser.x(...)`; C# `out` parameters become a nullable return;
-// C#'s List<(WordInfo word, int position, int length)> is MutableList<SentenceWord>; diagnostics are left out.
-// Already in JitenParser.kt (ported): the tables ExpressionExclusions, TwoTokenExpressionWhitelist, TwoTokenNounVerbIdioms,
-// ExpressionExclusionHashes, TwoTokenExpressionWhitelistHashes (and NounCompoundExclusions) in its companion, and
-// IsHashFoldSafeChar, IsHashFoldSafe, PrefixTailMayMatch (C# lines 4293-4318) plus compoundHashSet, hashBasePowers,
-// maxLookupKeyLength and hiraRollingHash.
 package kumahub.jiten
 
-/** C#'s `sentence.Words = result`: [SentenceInfo.words] is a val, so its contents are replaced. */
 private fun SentenceInfo.replaceWords(result: List<SentenceWord>) {
     words.clear()
     words.addAll(result)
 }
 
-// C# line 3973
 internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
     for (sentence in sentences) {
         if (sentence.words.size < 2) continue
@@ -28,8 +16,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
             val (word, position, length) = sentence.words[i]
 
             if (!PosMapper.isNounForCompounding(word.partOfSpeech)) {
-                // Sudachi splits でか|ぶつ, 飛び|道具, 一向|一揆 and mis-tagged kanji leads (偶|然); lookups gate the merge.
-                // Hiragana adverbs are excluded: そう+なん would hit 遭難 through its reading key.
                 val misparsedKanjiLead = word.text.length == 1 && JapaneseTextHelper.isKanji(word.text[0])
                 val kanjiAdverbLead = word.partOfSpeech == PartOfSpeech.Adverb &&
                     word.text.any { JapaneseTextHelper.isKanji(it) || JapaneseTextHelper.isKatakana(it) }
@@ -40,7 +26,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
                     !word.hardPinned && !sentence.words[i + 1].word.hardPinned
                 ) {
                     val combinedText = word.text + sentence.words[i + 1].word.text
-                    // uk compounds key on hiragana (出べそ, not 出ベソ); DictionaryForm keeps the surface for form scoring.
                     val matchedKey = tryLookupUsableCompound(combinedText)
                     if (matchedKey != null) {
                         val combinedReading = word.reading + sentence.words[i + 1].word.reading
@@ -64,7 +49,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
                 continue
             }
 
-            // A prefix mustn't eat the head below it (お|母上, not お母|上), unless the whole span is a word (お手紙).
             if (word.partOfSpeech == PartOfSpeech.Prefix && i + 2 < sentence.words.size &&
                 prefixBreaksFollowingCompound(word, sentence.words[i + 1].word, sentence.words[i + 2].word)
             ) {
@@ -80,7 +64,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
                 var hasNameLikeToken = false
                 for (j in 0 until windowSize) {
                     val w = sentence.words[i + j].word
-                    // Counters only continue a compound, prefixes only start one (さん+なん must not become 三男).
                     val isNoun = (PosMapper.isNounForCompounding(w.partOfSpeech) &&
                         (j == 0 || w.partOfSpeech != PartOfSpeech.Prefix)) ||
                         (j > 0 && w.partOfSpeech == PartOfSpeech.Counter)
@@ -91,7 +74,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
                         break
                     }
 
-                    // Hard pins (三つ目's ordinal 目) are never re-absorbed; soft pins are.
                     if (w.hardPinned && w.preMatchedWordId != null) {
                         allValid = false
                         break
@@ -108,7 +90,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
 
                 if (combinedText in JitenParser.NounCompoundExclusions) continue
 
-                // Name-only matches need a name-like constituent; a fully-archaic entry can't absorb the span.
                 var wordIds = lexicon.lookup(combinedText)
                 if (wordIds != null && wordIds.isNotEmpty() && (hasNameLikeToken || hasUsableCompoundEntry(wordIds))) {
                     bestMatch = windowSize
@@ -189,7 +170,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
                 var combinedLength = 0
                 for (j in 0 until bestMatch) combinedLength += sentence.words[i + j].length
 
-                // Sudachi splits proper names into parts; the merged token must stay name-like.
                 var sectionCarrier = sentence.words[i].word
                 for (j in 0 until bestMatch) {
                     val candidate = sentence.words[i + j].word
@@ -237,7 +217,6 @@ internal fun JitenParser.combineNounCompounds(sentences: List<SentenceInfo>) {
     }
 }
 
-/** Rejoins noun + terminal 連用形 nominalizations Sudachi splits (目|眩まし, 気|晴らし) into a JMDict noun. C# line 4222. */
 internal fun JitenParser.tryCombineNounVerbStemCompound(
     words: MutableList<SentenceWord>,
     i: Int,
@@ -246,7 +225,6 @@ internal fun JitenParser.tryCombineNounVerbStemCompound(
 ): Pair<WordInfo, Int>? {
     if (i + 1 >= words.size || words[i + 1].word.partOfSpeech != PartOfSpeech.Verb) return null
 
-    // A following auxiliary or verb means the stem is a real predicate (朝起き|た).
     if (i + 2 < words.size &&
         (words[i + 2].word.partOfSpeech == PartOfSpeech.Auxiliary || words[i + 2].word.partOfSpeech == PartOfSpeech.Verb)
     ) return null
@@ -271,12 +249,10 @@ internal fun JitenParser.tryCombineNounVerbStemCompound(
     return combinedWord to combinedLength
 }
 
-// C# line 4286
 internal fun JitenParser.combineExpressions(sentences: List<SentenceInfo>) {
     for (sentence in sentences) combineExpressionsInSentence(sentence)
 }
 
-// C# line 4339
 internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
     if (sentence.words.size < 3) return
 
@@ -325,9 +301,7 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
 
             if (hasSupplementarySymbol) continue
 
-            // Whitelist-only: no POS gate separates compositional pairs (すると) from units (どちらも).
             if (windowSize == 2) {
-                // A hash miss proves a whitelist miss, skipping the concat allocation.
                 var pairText: String? = null
                 if (tokenLens[i + 1] >= hashBasePowers.size ||
                     (tokenHashes[i] * hashBasePowers[tokenLens[i + 1]] + tokenHashes[i + 1]) in
@@ -335,13 +309,10 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
                 ) pairText = concatTokenTexts(sentence.words, i, 2)
 
                 if (pairText != null && pairText in JitenParser.TwoTokenExpressionWhitelist) {
-                    // The conjunction とはいえ never continues into ない (とは言えない).
                     val blockedByNegation = (pairText == "とはいえ" || pairText == "とは言え") &&
                         i + 2 < sentence.words.size &&
                         sentence.words[i + 2].word.text.let { it == "ない" || it == "ません" || it == "ん" || it == "なかった" }
-                    // いいや = "nope" only clause-initially; 天気もいいや is いい+や.
                     val blockedNonInitial = pairText == "いいや" && i > 0
-                    // Rhetorical ものか follows a predicate (負ける、ものか); after a nominal it's もの+か (どのようなものか).
                     var blockedMonoKa = false
                     if (pairText == "ものか" || pairText == "もんか") {
                         var p = i - 1
@@ -403,7 +374,6 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
                 val surface = concatTokenTexts(sentence.words, i, windowSize)
                 combinedText = surface
 
-                // Katakana variants too (コレは → これは).
                 if (surface in JitenParser.ExpressionExclusions ||
                     KanaConverter.toHiragana(surface, convertLongVowelMark = false) in JitenParser.ExpressionExclusions
                 ) continue
@@ -412,7 +382,6 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
 
                 if (!matched) matched = isMultiWordAdverbMatch(surface)
 
-                // Clusters tagged conj/prt/aux, not exp (それ|と|も), which the gates above miss.
                 if (!matched && windowSize == 3) matched = isFunctionClusterMatch(surface)
             }
 
@@ -437,7 +406,6 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
                         }
                     }
 
-                    // DictionaryForm skips to the base (取られ → 取る), missing entries like 呆気に取られる.
                     if (!matched && windowSize <= 4) {
                         var prefix: String? = null
                         for (form in deconjugator.deconjugate(lastWord.text)) {
@@ -453,7 +421,6 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
                         }
                     }
                 }
-                // Sudachi lexicalises なくなる as its own verb, so 元も子もなくなる needs its ない tail rebuilt.
                 else if (lastWord.partOfSpeech == PartOfSpeech.Verb && lastWord.dictionaryForm == "なくなる") {
                     val naiCandidate = concatTokenTexts(sentence.words, i, windowSize - 1) + "ない"
                     if (isExpressionLookupMatch(naiCandidate)) {
@@ -463,7 +430,6 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
                 }
             }
 
-            // The completion paths rebuild combinedText (好まない → ことを好む) past the surface exclusion check.
             if (matched &&
                 (combinedText!! in JitenParser.ExpressionExclusions ||
                     KanaConverter.toHiragana(combinedText, convertLongVowelMark = false) in JitenParser.ExpressionExclusions)
@@ -532,17 +498,14 @@ internal fun JitenParser.combineExpressionsInSentence(sentence: SentenceInfo) {
     result?.let { sentence.replaceWords(it) }
 }
 
-// C# line 4640
 internal fun JitenParser.isExpressionLookupMatch(text: String): Boolean =
     lexicon.hasLookupWhere(text, JitenLexicon.KanaFallback.ToHiraganaKeepLongVowelMark) { ids -> ids.any(lexicon::isExpression) }
 
-// C# line 4644
 internal fun JitenParser.isMultiWordAdverbMatch(text: String): Boolean =
     lexicon.hasLookupWhere(text, JitenLexicon.KanaFallback.ToHiraganaKeepLongVowelMark) { ids ->
         lexicon.anyWithPos(ids, PartOfSpeech.Adverb)
     }
 
-/** Clusters JMDict tags prt/conj/aux rather than exp (それとも, ものか). C# line 4649. */
 internal fun JitenParser.isFunctionClusterMatch(text: String): Boolean =
     lexicon.hasLookupWhere(text, JitenLexicon.KanaFallback.ToHiraganaKeepLongVowelMark) { ids ->
         lexicon.anyWithPos(ids, PartOfSpeech.Particle) ||
@@ -550,7 +513,6 @@ internal fun JitenParser.isFunctionClusterMatch(text: String): Boolean =
             lexicon.anyWithPos(ids, PartOfSpeech.Auxiliary)
     }
 
-/** Rejects merges stealing a neighbour's token: a name's honorific (ヴァレリア様|に言わせれば) or だ of だろう. C# line 4656. */
 internal fun JitenParser.isExpressionBoundaryTheft(words: List<SentenceWord>, start: Int, windowSize: Int): Boolean {
     val first = words[start].word
     if (start > 0 && first.text in TransitionRuleSets.HonorificSuffixes &&
@@ -573,7 +535,6 @@ internal fun JitenParser.isExpressionBoundaryTheft(words: List<SentenceWord>, st
     return false
 }
 
-// C# line 4680
 internal fun JitenParser.isCohesiveFunctionWord(text: String): Boolean =
     lexicon.hasLookupWhere(text, JitenLexicon.KanaFallback.ToHiraganaKeepLongVowelMark) { ids ->
         lexicon.anyWithPos(ids, PartOfSpeech.Auxiliary) ||
@@ -583,11 +544,9 @@ internal fun JitenParser.isCohesiveFunctionWord(text: String): Boolean =
             lexicon.anyWithPos(ids, PartOfSpeech.Expression)
     }
 
-// C# line 4688
 internal fun JitenParser.cleanSentenceTokens(sentences: List<SentenceInfo>) {
     for (sentence in sentences) {
         for ((word, _, _) in sentence.words) {
-            // Symbols stay as boundary markers.
             if (word.partOfSpeech == PartOfSpeech.SupplementarySymbol) continue
 
             word.text = JitenParser.TokenCleanRegex.replace(word.text, "")
@@ -598,7 +557,6 @@ internal fun JitenParser.cleanSentenceTokens(sentences: List<SentenceInfo>) {
     }
 }
 
-/** C#'s kept tuple (flatIdx, word, pi, ni, prevDropped, nextDropped). */
 private data class KeptGateWord(
     val flatIdx: Int,
     val word: DeckWord,
@@ -608,10 +566,8 @@ private data class KeptGateWord(
     val nextDropped: Boolean,
 )
 
-/** C#'s EvaluateAt result: the decision plus its out pi/ni. */
 private data class GateEvaluation(val decision: MisparseDecision, val pi: Int, val ni: Int)
 
-// C# line 4707 (JmDictCache.GetWordsAsync = getWordsWithCache(ids, null))
 internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corrected: MutableList<DeckWord>): MutableList<DeckWord> {
     if (corrected.isEmpty()) return corrected
 
@@ -620,12 +576,10 @@ internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corre
 
     val flatTokens = ArrayList<WordInfo>()
     val sentenceInitial = ArrayList<Boolean>()
-    // Symbols in the gap before each token, so gates see its frame; whitespace is transparent, sentence ends are hard.
     val symbolsBefore = ArrayList<String>()
     var pendingSymbols = ""
     for (sentence in sentences) {
         var first = true
-        // After an opening quote the next content token is initial, even after a speaker tag (【テオドール】「ああ).
         var afterOpeningQuote = false
         for ((word, _, _) in sentence.words) {
             if (word.partOfSpeech == PartOfSpeech.SupplementarySymbol) {
@@ -634,7 +588,6 @@ internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corre
                 continue
             }
             if (word.partOfSpeech == PartOfSpeech.BlankSpace) {
-                // Whitespace keeps no gap of its own, or neighbour walks would double-count symbols.
                 flatTokens.add(word)
                 sentenceInitial.add(first || afterOpeningQuote)
                 symbolsBefore.add("")
@@ -654,15 +607,12 @@ internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corre
     val droppedByGate = HashMap<Int, String>()
     var ci = 0
 
-    // A stutter-dedup drop's surviving twin is vocabulary (はいはい), not burst material.
     fun isGateDropped(idx: Int): Boolean = idx >= 0 && idx < flatTokens.size &&
         droppedByGate[idx].let { gate -> gate != null && gate != "kana-stutter-before-word" }
 
-    // pi/ni are the neighbours whose drop state the decision read; -1 when it read none.
     fun evaluateAt(i: Int, deckWord: DeckWord): GateEvaluation {
         val token = flatTokens[i]
 
-        // Rewrite-rule pins (え|っつった) are never SFX; PreMatchedWordId alone isn't enough (ぐすっ → 具す would return).
         if (token.pinnedByRewriteRule && token.preMatchedWordId != null) return GateEvaluation(MisparseDecision(), -1, -1)
 
         if (!MisparseGates.mayBeKanaFragment(token.text) &&
@@ -675,7 +625,6 @@ internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corre
             if (deckWord.originalText.isNotEmpty()) deckWord.originalText else token.text,
         )
 
-        // Empty remnants are skipped as neighbours, but their symbol gaps still count.
         var pi = i - 1
         var spaceBefore = false
         while (pi >= 0 && (flatTokens[pi].text.isEmpty() || flatTokens[pi].partOfSpeech == PartOfSpeech.BlankSpace)) {
@@ -700,8 +649,6 @@ internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corre
         val prevDropped = isGateDropped(pi)
         val nextDropped = isGateDropped(ni)
 
-        // Scraps flanking a token form one blob (ず|がんっ); a non-word blob has no word fragments.
-        // Symbols split blobs (って、くっさ), and a vowel after a verb is its elongation (わかる|う).
         val prevIsShard = (MisparseGates.isKanaShardNeighbour(prev) || prevDropped) &&
             symbolsBefore[i].isEmpty() && !spaceBefore
         var nextIsShard = (MisparseGates.isKanaShardNeighbour(next) || nextDropped) &&
@@ -746,12 +693,10 @@ internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corre
         kept.add(KeptGateWord(i, deckWord, pi, ni, isGateDropped(pi), isGateDropped(ni)))
     }
 
-    // A drop can orphan its neighbour (ず|がんっ: がん falls, then ず), so re-check until stable.
     for (pass in 0 until 3) {
         var changed = false
         for (k in kept.indices.reversed()) {
             val (fi, deckWord, pi, ni, prevDropped, nextDropped) = kept[k]
-            // Gates read other decisions only through these two flags; unchanged flags repeat the keep.
             if (isGateDropped(pi) == prevDropped && isGateDropped(ni) == nextDropped) continue
 
             val (decision, newPi, newNi) = evaluateAt(fi, deckWord)
@@ -778,7 +723,6 @@ internal fun JitenParser.applyMisparseGates(sentences: List<SentenceInfo>, corre
     return result
 }
 
-// --- ported (needed by the skeleton) ---
 
 internal fun JitenParser.excludeFinalMisparses(words: Iterable<DeckWord>): MutableList<DeckWord> {
     if (JitenParser.ExcludedMisparses.isEmpty()) return words.toMutableList()

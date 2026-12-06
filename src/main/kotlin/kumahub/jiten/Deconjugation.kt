@@ -1,8 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Deconjugation/DeconjugationForm.cs,
-// DeconjugationRule.cs, DeconjugationVirtualRule.cs, StringArrayConverter.cs
 package kumahub.jiten
 
-/** A rule of deconjugator.json; dec_end/con_end/dec_tag/con_tag may be one string or a list (StringArrayConverter). */
 class DeconjugationRule(
     val type: String,
     val contextRule: String?,
@@ -21,7 +18,6 @@ data class DeconjugationVirtualRule(
     val detail: String,
 )
 
-/** One step of a deconjugation chain. Arrays are never mutated after construction. Equality covers [seenText] as a set. */
 class DeconjugationForm internal constructor(
     val text: String,
     val originalText: String,
@@ -31,13 +27,11 @@ class DeconjugationForm internal constructor(
 ) {
     private val hash = computeHash(text, originalText, tags, process, seenChain)
 
-    /** Like C#'s public constructor: empty tags, process steps and seen texts are dropped. */
     constructor(text: String, originalText: String, tags: Iterable<String>?, seenText: Iterable<String>?, process: Iterable<String>?) :
         this(text, originalText, tags?.filter { it.isNotEmpty() }?.toTypedArray() ?: emptyArray(),
             seenText?.filter { it.isNotEmpty() }?.fold(null as SeenTextNode?) { chain, s -> SeenTextNode.append(chain, s) },
             process?.filter { it.isNotEmpty() }?.toTypedArray() ?: emptyArray())
 
-    /** Chain order matters to callers: compound matching sorts these with an unstable sort. */
     val seenText: Array<String> by lazy { SeenTextNode.toArray(seenChain) }
 
     override fun equals(other: Any?): Boolean {
@@ -61,11 +55,9 @@ class DeconjugationForm internal constructor(
     }
 }
 
-/** Immutable linked set of chain texts; the newest text is the head, so appending never copies. */
 internal class SeenTextNode private constructor(val text: String, val prev: SeenTextNode?) {
     val count: Int = (prev?.count ?: 0) + 1
 
-    /** XOR of the members' hashes: order-independent, so equal sets hash equal. */
     val setHash: Int = (prev?.setHash ?: 0) xor text.hashCode()
 
     companion object {
@@ -78,7 +70,6 @@ internal class SeenTextNode private constructor(val text: String, val prev: Seen
             return false
         }
 
-        /** Returns the same chain when the text is already a member. */
         fun append(chain: SeenTextNode?, text: String): SeenTextNode =
             if (contains(chain, text)) chain!! else SeenTextNode(text, chain)
 

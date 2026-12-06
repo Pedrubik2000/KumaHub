@@ -85,7 +85,6 @@ class JitenKnownTest {
     }
 
     @Test fun readingStopsAtTheFirstRankPastTheCutOff() {
-        // the CSV is ordered by rank: a smaller rank after the cut-off (a broken file) is not read
         assertEquals(setOf("a", "b"), JitenKnown.topFromCsv("Word,Form,Rank\na,x,1\nb,x,2\nc,x,9\nd,x,3\n".lineSequence(), 3))
     }
 }

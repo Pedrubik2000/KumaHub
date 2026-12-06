@@ -1,8 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Scoring/FormCandidate.cs,
-// FormCandidateFactory.cs
 package kumahub.jiten
 
-/** C# byte readingIndex is Int here. */
 internal class FormCandidate(
     val word: JmDictWord,
     val form: JmDictWordForm,
@@ -14,10 +11,8 @@ internal class FormCandidate(
 
     val cachedReadingPos: Set<String> by lazy { ReadingPosHelper.getPosForReading(word, readingIndex) }
 
-    /** Reading-restricted POS when available, else word-level POS; the set to check for grammatical class. */
     val effectivePos: Collection<String> get() = if (cachedReadingPos.isNotEmpty()) cachedReadingPos else word.partsOfSpeech
 
-    /** RubyReadingPriors.Current?.GetKanaReading: the ruby priors aren't ported (RubyPriorsScorer), so always null. */
     val rubyReading: String? get() = null
 
     var scoreTrace: FormScoreTrace = FormScoreTrace()
@@ -145,13 +140,10 @@ internal object FormCandidateFactory {
             candidates.add(FormCandidate(word, form, form.readingIndex, targetHiragana, deconjForm))
         }
 
-        // A Latin surface must not reach a kanji word via a coincidental reading (ＭＡＯ→まお→苧); dropping beats mis-tagging.
-        // Latin loanwords (ＣＤ) survive: JMDict files their Latin headword as a kanji form, but it holds no CJK ideograph.
         if (candidates.isNotEmpty() && surface != null && JapaneseTextHelper.isAllLatin(surface) &&
             word.forms.any { KanaScoringHelpers.containsKanji(it.text) })
             return emptyList()
 
-        // Search-only/obsolete forms drop only when an alternative survives; a form the surface spells exactly stays.
         if (candidates.size <= 1) return candidates
 
         val nonSearchOnly = candidates.filterTo(ArrayList()) { !it.form.isSearchOnly || it.form.text == surface }

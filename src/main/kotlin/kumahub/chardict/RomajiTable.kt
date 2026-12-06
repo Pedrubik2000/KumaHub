@@ -1,6 +1,5 @@
 package kumahub.chardict
 
-// Generated from Bee's kana.rs lookup_romaji (MIT, see NOTICE.md).
 internal val ROMAJI: Map<String, String> = mapOf(
     "sha" to "しゃ",
     "shi" to "し",

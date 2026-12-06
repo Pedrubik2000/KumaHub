@@ -5,7 +5,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.Properties
 
-/** [PeerPrefs] in a properties file (the desktop app's pairing). */
 class FilePeerPrefs(private val file: File) : PeerPrefs {
     private val p = Properties().apply { if (file.isFile) file.inputStream().use { load(it.reader(Charsets.UTF_8)) } }
 
@@ -14,8 +13,6 @@ class FilePeerPrefs(private val file: File) : PeerPrefs {
     @Synchronized override fun put(k: String, v: String?) {
         if (v == null) p.remove(k) else p.setProperty(k, v)
         file.absoluteFile.parentFile?.mkdirs()
-        // temp file next to it, then an atomic swap: a crash mid-write cannot lose the pairing secret
-        // (an antivirus may hold the target for a moment: retry, then write directly; never throw out of put)
         try {
             val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
             tmp.outputStream().use { p.store(it.writer(Charsets.UTF_8), null) }
@@ -31,6 +28,6 @@ class FilePeerPrefs(private val file: File) : PeerPrefs {
                 tmp.delete()
                 file.outputStream().use { p.store(it.writer(Charsets.UTF_8), null) }
             }
-        } catch (_: Exception) { /* the value stays in memory; the next put tries the file again */ }
+        } catch (_: Exception) {  }
     }
 }

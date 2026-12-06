@@ -7,13 +7,13 @@ class SyncGateTest {
     @Test
     fun `a burst is one run`() {
         val g = SyncGate()
-        g.request() shouldBe true // arms the timer
+        g.request() shouldBe true
         g.request() shouldBe false
-        g.request() shouldBe false // coalesced
+        g.request() shouldBe false
         g.start() shouldBe true
-        g.start() shouldBe false // never two in flight
+        g.start() shouldBe false
         g.done() shouldBe false
-        g.request() shouldBe true // idle again
+        g.request() shouldBe true
     }
 
     @Test
@@ -22,7 +22,7 @@ class SyncGateTest {
         g.request(); g.start()
         g.request() shouldBe false
         g.request() shouldBe false
-        g.done() shouldBe true // one more, once
+        g.done() shouldBe true
         g.start() shouldBe true
         g.done() shouldBe false
     }

@@ -1,11 +1,8 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Stages/MorphologicalAnalyser.SplitStages.cs
 package kumahub.jiten
 
-// C#-private helpers are file-private here; helpers other files use are marked "shared" below.
 
 private fun hasKanjiChar(s: String) = s.any { it in '一'..'鿿' }
 
-/** Splits Sudachi aux-verb compounds absent from JMDict into their parts (し終わっ → し + 終わっ). */
 internal fun MorphologicalAnalyser.splitCompoundAuxiliaryVerbs(words: MutableList<WordInfo>): MutableList<WordInfo> {
     var result: MutableList<WordInfo>? = null
 
@@ -29,7 +26,6 @@ internal fun MorphologicalAnalyser.splitCompoundAuxiliaryVerbs(words: MutableLis
             continue
         }
 
-        // Attested compounds stay whole so form scoring can use Sudachi's reading (滲み出す: にじみだす vs しみだす).
         val lookup = hasCompoundLookup
         if (lookup != null && lookup(word.dictionaryForm)) {
             result?.add(word)
@@ -39,7 +35,6 @@ internal fun MorphologicalAnalyser.splitCompoundAuxiliaryVerbs(words: MutableLis
         val mainVerbDictLen = word.dictionaryForm.length - matchedAux.length
         val mainVerbDict = word.dictionaryForm.substring(0, mainVerbDictLen)
 
-        // Main verb surface is assumed to share the dict-form prefix length (し終わっ → し + 終わっ).
         if (word.text.length <= mainVerbDictLen) {
             result?.add(word)
             continue
@@ -91,7 +86,6 @@ private fun MorphologicalAnalyser.hasAttestedDeconjugatedBase(text: String): Boo
     return false
 }
 
-/** Splits OOV compound verbs (驚き戸惑う) into stem + verb so they aren't dropped; both parts must resolve. */
 internal fun MorphologicalAnalyser.splitUnresolvableCompoundVerbs(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val compoundLookup = hasCompoundLookup ?: return words
     val nonNameLookup = hasNonNameCompoundLookup ?: return words
@@ -108,7 +102,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableCompoundVerbs(words: Mutable
             continue
         }
 
-        // The surface check keeps renyokei compounds that exist as nouns (買い支え).
         if (compoundLookup(dictForm) ||
             (word.text != dictForm && compoundLookup(word.text)) ||
             (word.normalizedForm.isNotEmpty() && word.normalizedForm != dictForm && compoundLookup(word.normalizedForm))) {
@@ -116,7 +109,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableCompoundVerbs(words: Mutable
             continue
         }
 
-        // Keep whole when the lemma deconjugates to an attested verb: OOV surface lemmas (手に取って), Sudachi passive lemmas (揺られる → 揺る).
         if ((dictForm != word.text || dictForm.last() !in DictionaryVerbEndings) && hasAttestedDeconjugatedBase(dictForm)) {
             result?.add(word)
             continue
@@ -126,7 +118,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableCompoundVerbs(words: Mutable
         var splitAt = 0
         var stemIsVerb = false
 
-        // Longest stem first (縫い+止める beats 縫+い止める); the tail is never empty.
         var p = minOf(dictForm.length - 2, word.text.length - 1)
         while (p >= 1 && splitBase == null) {
             val prefix = dictForm.substring(0, p)
@@ -148,7 +139,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableCompoundVerbs(words: Mutable
                 }
             }
 
-            // Non-verb lead (薄ら+笑う, もの+悲しむ) only when the tail is a verb/adjective, so the conjugation lands on it.
             if (prefix.length >= 2 && nonNameLookup(prefix) && hasVerbOrAdjectiveLookup?.invoke(suffixDict) == true) {
                 splitBase = prefix; splitAt = p; stemIsVerb = false
             }
@@ -185,7 +175,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableCompoundVerbs(words: Mutable
     return result ?: words
 }
 
-/** Splits OOV 連用形 V+V nouns (撃ち漏らし → 撃つ + 漏らす); both halves must be verbs so plain nouns stay whole. */
 internal fun MorphologicalAnalyser.splitUnresolvableRenyokeiNounCompounds(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val compoundLookup = hasCompoundLookup ?: return words
     if (hasNonNameCompoundLookup == null) return words
@@ -207,7 +196,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableRenyokeiNounCompounds(words:
         var at = -1
         var lBase = ""
         var rBase = ""
-        // Longest left stem first so 撃ち|漏らし beats a shorter coincidental cut.
         var p = word.text.length - 1
         while (p >= 2 && at < 0) {
             val leftBase = renyokeiSurfaceToVerb(word.text.substring(0, p))
@@ -224,7 +212,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableRenyokeiNounCompounds(words:
         val list = result ?: copyAccumulatorUpTo(words, idx).also { result = it }
         val leftSurface = word.text.substring(0, at)
         val rightSurface = word.text.substring(at)
-        // Readings stay empty: the scorer skips empty ones, while a copied kanji surface would mismatch every kana form.
         list.add(WordInfo().apply {
             text = leftSurface; dictionaryForm = lBase; normalizedForm = lBase
             partOfSpeech = PartOfSpeech.Verb; reading = ""
@@ -242,10 +229,8 @@ internal fun MorphologicalAnalyser.splitUnresolvableRenyokeiNounCompounds(words:
     return result ?: words
 }
 
-// Each prefix must have its own JMDict entry.
 private val AdjectivePrefixes = arrayOf("真っ", "薄", "真", "ほの", "ど", "超")
 
-/** Splits OOV prefixed i-adjectives (薄赤い → 薄+赤い); resegmentation skips IAdjective, so they'd be dropped. */
 internal fun MorphologicalAnalyser.splitUnresolvablePrefixedAdjectives(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val compoundLookup = hasCompoundLookup ?: return words
     val nonNameLookup = hasNonNameCompoundLookup ?: return words
@@ -261,7 +246,6 @@ internal fun MorphologicalAnalyser.splitUnresolvablePrefixedAdjectives(words: Mu
             dictForm.isNotEmpty() && dictForm.length >= 3 &&
             !compoundLookup(dictForm) &&
             (dictForm == word.text || !compoundLookup(word.text)) &&
-            // Slang whose NormalizedForm is attested (どでけえ → どでかい) resolves via deconjugation.
             (word.normalizedForm.isEmpty() || word.normalizedForm == dictForm || !compoundLookup(word.normalizedForm))) {
             for (p in AdjectivePrefixes) {
                 if (dictForm.startsWith(p) && word.text.startsWith(p) && dictForm.length - p.length >= 2 &&
@@ -300,7 +284,6 @@ internal fun MorphologicalAnalyser.splitUnresolvablePrefixedAdjectives(words: Mu
     return result ?: words
 }
 
-/** Splits unresolvable noun+する merges (大怪我して, no vs tag); vs nouns (密着した) stay merged. */
 internal fun MorphologicalAnalyser.splitUnresolvableSuruCompounds(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val compoundLookup = hasCompoundLookup ?: return words
     val nonNameLookup = hasNonNameCompoundLookup ?: return words
@@ -332,9 +315,7 @@ internal fun MorphologicalAnalyser.splitUnresolvableSuruCompounds(words: Mutable
             val prefix = txt.substring(0, p)
             if (!nonNameLookup(prefix)) { p--; continue }
             if (suruLookup(prefix)) break
-            // Resolvable dictForm (思い出して → 思い出す) means deconjugation handles it; keep merged.
             if (word.dictionaryForm != prefix && word.dictionaryForm != txt && compoundLookup(word.dictionaryForm)) break
-            // A NormalizedForm base (思い出せる → 思い出す) counts only if reachable; 話ししません claims 話す but can't.
             if (word.normalizedForm.isNotEmpty() && word.normalizedForm != prefix && word.normalizedForm != txt &&
                 compoundLookup(word.normalizedForm) && deconjugatesToForm(txt, word.normalizedForm)) break
 
@@ -372,7 +353,6 @@ internal fun MorphologicalAnalyser.splitUnresolvableSuruCompounds(words: Mutable
     return result ?: words
 }
 
-/** Re-cuts Sudachi's イッ + たん(suffix) + だ as イッた + ん + だ; ProcessSpecialCases then merges ん + だ. */
 internal fun MorphologicalAnalyser.splitTanSuffix(words: MutableList<WordInfo>): MutableList<WordInfo> {
     if (words.size < 2) return words
 
@@ -423,7 +403,6 @@ internal fun MorphologicalAnalyser.splitTanSuffix(words: MutableList<WordInfo>):
     return result
 }
 
-/** Splits Sudachi's 接続助詞 たって/だって after a 連用形 into た/だ + って for deconjugation (出たって → 出 + た + って). */
 internal fun MorphologicalAnalyser.splitTatteParticle(words: MutableList<WordInfo>): MutableList<WordInfo> {
     if (words.size < 2) return words
 
@@ -432,7 +411,6 @@ internal fun MorphologicalAnalyser.splitTatteParticle(words: MutableList<WordInf
     for (i in words.indices) {
         val word = words[i]
 
-        // だな misparsed as 棚 → だ + な.
         if (word.text == "だな" && word.partOfSpeech == PartOfSpeech.Noun && word.normalizedForm == "棚") {
             val list = result ?: copyAccumulatorUpTo(words, i).also { result = it }
             list.add(WordInfo().apply {
@@ -447,7 +425,6 @@ internal fun MorphologicalAnalyser.splitTatteParticle(words: MutableList<WordInf
             continue
         }
 
-        // かって after a predicate is か + って (飲むかってこと), not かつて; after a noun or clause-initially it stays かつて.
         if (i > 0 &&
             word.text == "かって" && word.partOfSpeech == PartOfSpeech.Adverb && word.reading == "カツテ" &&
             words[i - 1].partOfSpeech.let {
@@ -473,7 +450,6 @@ internal fun MorphologicalAnalyser.splitTatteParticle(words: MutableList<WordInf
             continue
         }
 
-        // いたって after a て/で 接続助詞 is い + た + って (見ていたって); elsewhere (clause-initial, after は) it stays 至って.
         if (i > 0 &&
             word.text == "いたって" && word.partOfSpeech == PartOfSpeech.Adverb && word.reading == "イタッテ" &&
             words[i - 1].let { prevTe ->
@@ -544,7 +520,6 @@ internal fun MorphologicalAnalyser.splitTatteParticle(words: MutableList<WordInf
     return result ?: words
 }
 
-/** Splits OOV adverb Xと into X + と (JMDict lists 凛 bare); hiragana Xと is a deformed mimetic (ひっしと), kept. */
 internal fun MorphologicalAnalyser.splitUnattestedToAdverbs(words: MutableList<WordInfo>): MutableList<WordInfo> {
     var result: MutableList<WordInfo>? = null
 
@@ -581,7 +556,6 @@ internal fun MorphologicalAnalyser.splitUnattestedToAdverbs(words: MutableList<W
     return result ?: words
 }
 
-/** Splits たわけ after a verb-like token into た + わけ (してたわけ); 戯け "fool" after a noun stays whole. */
 @Suppress("UnusedReceiverParameter")
 internal fun MorphologicalAnalyser.splitTawakeNoun(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val result = ArrayList<WordInfo>(words.size + 2)
@@ -619,7 +593,6 @@ internal fun MorphologicalAnalyser.splitTawakeNoun(words: MutableList<WordInfo>)
     return result
 }
 
-/** Re-cuts どうして directly before た as どう + し + て (どうしてた contraction); どうして来たの stays whole. */
 @Suppress("UnusedReceiverParameter")
 internal fun MorphologicalAnalyser.splitDoushiteContraction(words: MutableList<WordInfo>): MutableList<WordInfo> {
     var result: MutableList<WordInfo>? = null
@@ -657,7 +630,6 @@ internal fun MorphologicalAnalyser.splitDoushiteContraction(words: MutableList<W
     return result ?: words
 }
 
-/** Re-cuts adverb もし after a 連用形 and before a negation/polite tail as も + し (かすりもしない). */
 @Suppress("UnusedReceiverParameter")
 internal fun MorphologicalAnalyser.splitEmphaticMoSuru(words: MutableList<WordInfo>): MutableList<WordInfo> {
     var result: MutableList<WordInfo>? = null
@@ -679,7 +651,6 @@ internal fun MorphologicalAnalyser.splitEmphaticMoSuru(words: MutableList<WordIn
                 partOfSpeechSection1 = PartOfSpeechSection.BindingParticle
                 reading = "モ"; startOffset = s; endOffset = s + 1
             })
-            // Pinned to する: free scoring picks the homograph 四 (し).
             list.add(WordInfo().apply {
                 text = "し"; dictionaryForm = "する"; normalizedForm = "為る"
                 partOfSpeech = PartOfSpeech.Verb; reading = "シ"
@@ -699,11 +670,9 @@ private fun isSuruNegationOrPoliteContinuation(text: String): Boolean =
     text.startsWith("ませ") || text.startsWith("まし") || text.startsWith("ます") || text.startsWith("ない") ||
         text.startsWith("なかっ") || text.startsWith("なく") || text.startsWith("ねえ") || text.startsWith("ねぇ")
 
-// No real noun contains りゃ; it is always a shredded conditional (て|りゃもろ…) or ありゃ/こりゃ.
 private val OovGrammarMarkers = arrayOf("って", "った", "のは", "のが", "のに", "ので", "んだ", "んで", "わけ", "ない", "りゃ")
 
 private fun isLikelyOovGarbage(w: WordInfo): Boolean {
-    // Length 3 admits the minimal mora-theft blob (る+って → なる|って); downstream gating keeps it safe.
     if (w.text.length < 3) return false
     if (w.partOfSpeech != PartOfSpeech.Noun && w.partOfSpeech != PartOfSpeech.CommonNoun &&
         w.partOfSpeech != PartOfSpeech.Interjection && w.partOfSpeech != PartOfSpeech.Filler) return false
@@ -743,7 +712,6 @@ internal fun MorphologicalAnalyser.splitOovGarbageTokens(words: MutableList<Word
         val prev = result.last()
         var repaired = false
 
-        // 見られ|て|るって → 見られ + てる + って so CombineInflections folds 見られてる instead of leaving 照る (1350860).
         if (word.text.startsWith("るって") &&
             prev.partOfSpeech == PartOfSpeech.Particle && (prev.text == "て" || prev.text == "で") &&
             result.size >= 2 &&
@@ -762,7 +730,6 @@ internal fun MorphologicalAnalyser.splitOovGarbageTokens(words: MutableList<Word
             continue
         }
 
-        // て|りゃあ… → てりゃあ (ていれば, known to the deconjugator) so CombineInflections folds 相手にしてりゃあ.
         if (word.text.startsWith("りゃ") &&
             prev.partOfSpeech == PartOfSpeech.Particle && (prev.text == "て" || prev.text == "で") &&
             result.size >= 2 &&
@@ -770,7 +737,6 @@ internal fun MorphologicalAnalyser.splitOovGarbageTokens(words: MutableList<Word
             val cut = if (word.text.length >= 3 && word.text[2] == 'あ') 3 else 2
             val remainder = word.text.substring(cut)
             val boundary = if (word.startOffset >= 0) word.startOffset + cut else -1
-            // An attested remainder (もろ in 見て|りゃもろ) is one word; the grammar tokenizer would cut it も|ろ.
             val grammarTail: List<WordInfo> = when {
                 remainder.isEmpty() -> emptyList()
                 hasNonNameCompoundLookup?.invoke(remainder) == true -> listOf(WordInfo().apply {
@@ -805,7 +771,6 @@ internal fun MorphologicalAnalyser.splitOovGarbageTokens(words: MutableList<Word
             }
         }
 
-        // Suffix prev (頑|張): reattach the stolen mora across both tokens (頑張れ) so 頑 isn't orphaned; needs a real verb.
         if (result.size >= 2 && result[result.size - 1].partOfSpeech == PartOfSpeech.Suffix && word.text.length >= 2) {
             val mora = word.text.substring(0, 1)
             val runHira = normalizeToHiragana(result[result.size - 2].text + result[result.size - 1].text + mora)
@@ -900,7 +865,6 @@ internal fun MorphologicalAnalyser.splitOovGarbageTokens(words: MutableList<Word
     return if (changed) result else words
 }
 
-/** Splits からって when から ends an expression entry (病は気から|って); any-entry lookups hit homographs (た+から = 宝). */
 internal fun MorphologicalAnalyser.splitLexicalisedKaratte(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val expressionLookup = hasExpressionLookup ?: return words
 
@@ -913,7 +877,6 @@ internal fun MorphologicalAnalyser.splitLexicalisedKaratte(words: MutableList<Wo
             continue
         }
 
-        // Widest span first; three tokens covers the target expressions (病+は+気).
         var lexicalised = false
         var span = minOf(3, i)
         while (span >= 1 && !lexicalised) {
@@ -946,7 +909,6 @@ internal fun MorphologicalAnalyser.splitLexicalisedKaratte(words: MutableList<Wo
     return result ?: words
 }
 
-// Shared (RepairStages and Disambiguation use them): ported with the stubs.
 
 internal val RenyokeiToGodanBase: Map<Char, Char> = hashMapOf(
     'き' to 'く', 'ぎ' to 'ぐ', 'し' to 'す', 'ち' to 'つ', 'に' to 'ぬ',
@@ -972,7 +934,6 @@ internal val GrammarTokenTable: List<GrammarToken> = listOf(
     GrammarToken("った", "ッタ", PartOfSpeech.Auxiliary, PartOfSpeechSection.None),
     GrammarToken("わけ", "ワケ", PartOfSpeech.Noun, PartOfSpeechSection.CommonNoun),
     GrammarToken("こと", "コト", PartOfSpeech.Noun, PartOfSpeechSection.CommonNoun),
-    // Pronoun, not CommonNoun, so これ after って doesn't trip the hasLeftoverNoun abort (るってこれ).
     GrammarToken("これ", "コレ", PartOfSpeech.Pronoun, PartOfSpeechSection.Pronoun),
     GrammarToken("それ", "ソレ", PartOfSpeech.Pronoun, PartOfSpeechSection.Pronoun),
     GrammarToken("あれ", "アレ", PartOfSpeech.Pronoun, PartOfSpeechSection.Pronoun),
@@ -994,11 +955,9 @@ internal val GrammarTokenTable: List<GrammarToken> = listOf(
     GrammarToken("を", "ヲ", PartOfSpeech.Particle, PartOfSpeechSection.CaseMarkingParticle),
     GrammarToken("と", "ト", PartOfSpeech.Particle, PartOfSpeechSection.CaseMarkingParticle),
     GrammarToken("か", "カ", PartOfSpeech.Particle, PartOfSpeechSection.AdverbialParticle),
-    // Longest match keeps だろ whole so ろ isn't stranded as a leftover noun (…ってことだろ).
     GrammarToken("だろう", "ダロウ", PartOfSpeech.Auxiliary, PartOfSpeechSection.None),
     GrammarToken("だろ", "ダロ", PartOfSpeech.Auxiliary, PartOfSpeechSection.None),
     GrammarToken("だ", "ダ", PartOfSpeech.Auxiliary, PartOfSpeechSection.None),
-    // Keeps …るって|なれば from leaving a ば-final leftover noun that aborts the split.
     GrammarToken("なれば", "ナレバ", PartOfSpeech.Conjunction, PartOfSpeechSection.None),
     GrammarToken("ならば", "ナラバ", PartOfSpeech.Conjunction, PartOfSpeechSection.None),
     GrammarToken("な", "ナ", PartOfSpeech.Particle, PartOfSpeechSection.SentenceEndingParticle),
@@ -1022,7 +981,6 @@ internal fun MorphologicalAnalyser.tokenizeGrammarRemainder(text: String, startO
         for (g in GrammarTokenTable)
             if (g.text.length > markerLen && text.startsWith(g.text, i)) { markerLen = g.text.length; marker = g }
 
-        // う-row dictionary-form verbs only (ってのは+わかる); looser tails mis-cut clusters (のはだな → の|肌|な, んだ).
         var verbLen = 0
         var tailPos = PartOfSpeech.Verb
         val lookup = hasNonNameCompoundLookup
@@ -1035,7 +993,6 @@ internal fun MorphologicalAnalyser.tokenizeGrammarRemainder(text: String, startO
             }
         }
 
-        // Keeps a conjugated i-adjective (よかった) from shredding into よ|か|った; window 8 fits ありがたかった.
         if (verbLen == 0 && lookup != null) {
             var len = minOf(text.length - i, 8)
             while (len > markerLen && len >= 3 && verbLen == 0) {

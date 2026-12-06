@@ -9,32 +9,18 @@ import java.net.ServerSocket
 import java.net.Socket
 import kotlin.concurrent.thread
 
-/**
- * kumahon as kumapie's sync hub: the HTTP side of the protocol (spec C:\dojo\work\kumahon\hub-spec.md), the same hand-written HTTP/1.1
- * as kumapie's SyncListener: one connection at a time, one request each, closed after the reply, LAN peers only, 64 MiB body cap.
- * `/pair` (the user allows through [allow] / [deny] after [onPairRequest]), `/sync` (HMAC-signed both ways, merged by [store]);
- * `/setup` and anything else is 404 and `/pair` says `setup:false`, so kumapie takes the old pairing (code from the secret alone).
- *
- * [bind] null = all interfaces (the app); tests pass loopback. [start] throws (BindException) when the port is taken: no fallback port.
- */
 class HubServer(
     val store: HubStore,
     private val port: Int = PORT,
     private val bind: InetAddress? = null,
-    /** A device asks to be allowed (called again on each poll while it waits): show "Allow <device>, code NNNN". Runs on the server thread. */
     var onPairRequest: (device: String, code: String) -> Unit = { _, _ -> },
     private val log: (String) -> Unit = {},
     private val deadlineMs: Long = DEADLINE_MS,
     private val perMiBMs: Long = 1_000L,
-    /** kumapie's own refusals: asked first for every request (path in); a [Reply] answers it as is (409 "this device syncs with its PC", "busy playing"). */
     private val gate: (String) -> Reply? = { null },
-    /** `/setup` (kumapie's settings bundle): null = 404 and `setup:false` in /pair. Gets the device, every secret it may sign with, X-Sig and the body. */
     private val setup: ((device: String?, secrets: List<String>, sig: String?, body: ByteArray) -> Reply)? = null,
-    /** Turns the fixed English refusal texts (403, 409 but never [TWO], which clients compare) into the app's language. */
     private val tr: (String) -> String = { it },
-    /** Called after anything that changes [waiting] or [conflicted] (a /pair, [allow], [deny], [dismiss]): the app refreshes its prompt. */
     private val onChange: () -> Unit = {},
-    /** What /sync does with a request; null = [HubStore.merge]. kumapie merges into its own state around it and answers with the store's reply. */
     private val merger: ((JSONObject) -> JSONObject)? = null,
 ) {
     companion object {
@@ -55,7 +41,6 @@ class HubServer(
         private const val WRONG_SIG = "Wrong signature: pair the devices again."
     }
 
-    /** [code] = the 4 digits both screens show (with [setup] it also covers [pub]). */
     class Asking(val device: String, val secret: String, val pub: String, val code: String = PeerSync.code(secret)) {
         @Volatile var seen = 0L
     }
@@ -85,19 +70,14 @@ class HubServer(
     }
     @Volatile private var partsLogged = false
 
-    /** Closes the port and the request in flight, and waits for the handler to finish (a new hub on the same file must not race it). */
-    /** Closes the port at once; [wait] = also wait (up to 5 s) for a running request to end. Pass false on a UI thread. */
     fun stop(wait: Boolean = true) {
         val t = synchronized(this) { runCatching { socket?.close() }; socket = null; runCatching { current?.close() }; acceptor.also { acceptor = null } }
         if (wait && t != null && t !== Thread.currentThread()) runCatching { t.join(5_000) }
     }
 
-    /** The pairing requests seen in the last 20 s (the ones still waiting for a tap). */
     fun waiting(now: Long = System.currentTimeMillis()): List<Asking> = synchronized(asking) { asking.filter { now - it.seen <= STALE_MS } }
 
-    /** The user said yes: [device] is paired with the secret it asked with; its next /pair poll answers 200. */
     fun allow(device: String) {
-        // the file write is outside the lock: the UI polls [waiting] and must not wait for a merge
         val a = synchronized(asking) { asking.firstOrNull { it.device == device }?.also { asking.remove(it) } }
         a?.let { store.addPeer(it.device, it.secret) }
         onChange()
@@ -105,15 +85,12 @@ class HubServer(
 
     fun deny(device: String) { synchronized(asking) { asking.removeAll { it.device == device } }; onChange() }
 
-    /** Devices that asked at the same time under one name and were refused (kept until [dismiss] or 10 min, the latter when [now] is given). */
     fun conflicted(now: Long? = null): Set<String> = synchronized(asking) { conflicts.filterValues { now == null || now - it <= CONFLICT_MS }.keys.toSet() }
 
-    /** Every request not yet allowed, denied or dropped (the app's prompt filters by [Asking.seen] itself). */
     fun asked(): List<Asking> = synchronized(asking) { asking.toList() }
 
     fun dismiss(device: String) { synchronized(asking) { conflicts.remove(device) }; onChange() }
 
-    // ---- HTTP ----
 
     private class HttpError(val status: Int) : Exception()
 
@@ -121,7 +98,7 @@ class HubServer(
         if (!c.inetAddress.let { it.isLoopbackAddress || it.isSiteLocalAddress || it.isLinkLocalAddress }) return
         c.soTimeout = minOf(30_000L, deadlineMs).toInt()
         synchronized(this) { current = c }
-        var deadline = System.nanoTime() + deadlineMs * 1_000_000 // slowloris: the whole request must arrive in a minute (+1 s per MiB of body)
+        var deadline = System.nanoTime() + deadlineMs * 1_000_000
         var bodyRead = false
         val input = c.getInputStream().buffered()
         val a = try {
@@ -135,13 +112,12 @@ class HubServer(
             }
             val gated = gate(path)
             val length = headers["content-length"]?.toLongOrNull() ?: 0L
-            if (length in 1..MAX_BODY) deadline += (length shr 20) * perMiBMs * 1_000_000 // a big sync on slow Wi-Fi is not cut
+            if (length in 1..MAX_BODY) deadline += (length shr 20) * perMiBMs * 1_000_000
             when {
                 gated != null -> gated
                 length < 0 -> Reply(400, ByteArray(0))
                 length > MAX_BODY -> Reply(413, ByteArray(0))
                 path == "/pair" && length > MAX_PAIR_BODY -> Reply(413, ByteArray(0))
-                // an unknown device is refused before its body is read (nothing allocated for a stranger)
                 path == "/sync" && store.secretsOf(headers["x-device"]).isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
                 else -> {
                     val body = ByteArray(length.toInt())
@@ -160,8 +136,6 @@ class HubServer(
             (a.sig?.let { "X-Sig: $it\r\n" } ?: "") + "Connection: close\r\n\r\n").toByteArray())
         out.write(a.body)
         out.flush()
-        // a refusal sent before the body was read: let the client finish writing so it reads our answer, not a reset. At most 256 KiB
-        // and 2 s on the wall clock IN TOTAL (a per-read timeout would let a dripping client hold the only thread), then close.
         if (!bodyRead) runCatching {
             c.shutdownOutput()
             val end = System.nanoTime() + DRAIN_MS * 1_000_000
@@ -176,7 +150,6 @@ class HubServer(
         }
     }
 
-    /** One line of at most 8 KiB (431 beyond) before [deadline] (a dribbling client is dropped without a reply). */
     private fun line(input: InputStream, deadline: Long): String {
         val b = ByteArrayOutputStream()
         while (true) {
@@ -193,7 +166,6 @@ class HubServer(
         "/pair" -> JSONObject(String(body, Charsets.UTF_8)).let { pair(it.getString("device"), it.getString("secret"), it.optString("pub")) }
         "/sync" -> {
             val secrets = store.secretsOf(device)
-            // a re-paired device may sign with its new secret (which then replaces the old) or still with the old one (pairing fix 3)
             val secret = secrets.firstOrNull { PeerSync.verify(it, body, sig) }
             when {
                 secrets.isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
@@ -205,7 +177,6 @@ class HubServer(
                     val merged = (merger ?: { r: JSONObject -> store.merge(r) })(req)
                     val t2 = System.nanoTime()
                     val out = merged.toString().toByteArray(Charsets.UTF_8)
-                    // once per process: the size of each part of the answer (what to shrink next); costs one more serialisation
                     if (!partsLogged) { partsLogged = true; log("hub: answer parts KB · " + merged.keys().asSequence().map { k -> k to merged.opt(k).toString().length / 1024 }.sortedByDescending { it.second }.joinToString { (k, kb) -> "$k $kb" }) }
                     val t3 = System.nanoTime()
                     store.confirm(device!!, secret)
@@ -219,11 +190,9 @@ class HubServer(
         else -> Reply(404, ByteArray(0))
     }
 
-    /** kumapie's `requested`. The code shown is the secret's alone; with [setup] it also covers the asker's `pub` (the asker shows that one when `setup:true`). */
     fun pair(who: String, secret: String, pub: String, now: Long = System.currentTimeMillis()): Reply = pairing(who, secret, pub, now).also { onChange() }
 
     private fun pairing(who: String, secret: String, pub: String, now: Long): Reply {
-        // the hub's own name is public: nobody may pair as the hub (kumahon's own pairing is made locally, never over HTTP)
         if (who == store.hubName) return Reply(403, tr("That name is this hub's.").toByteArray())
         if (who.length > MAX_DEVICE) return Reply(400, "Device name too long.".toByteArray())
         val reply = JSONObject().put("device", store.hubName).put("setup", setup != null).apply { store.app?.let { put("app", it) } }
@@ -242,7 +211,7 @@ class HubServer(
             }
             (asking.firstOrNull { it.device == who } ?: Asking(who, secret, pub, code).also { asking.add(it) }).also { it.seen = now }
         }
-        onPairRequest(ask.device, ask.code) // may allow() at once (the app's own pairing): then this very poll is a 200
+        onPairRequest(ask.device, ask.code)
         return Reply(if (secret in store.secretsOf(who)) 200 else 202, reply)
     }
 }

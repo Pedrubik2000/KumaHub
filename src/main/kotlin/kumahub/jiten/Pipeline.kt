@@ -1,5 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Stages/MorphologicalAnalyser.Pipeline.cs
-// (+ TrackStage from Jiten.Parser/Helpers/MorphologicalAnalyser.Diagnostics.cs, without the diagnostics)
 package kumahub.jiten
 
 private val StageDebug: Boolean = !System.getenv("JITEN_STAGE_DEBUG").isNullOrEmpty()
@@ -16,7 +14,6 @@ private fun candidateStage(
     candidateFeature: Int,
 ) = TokenStage(process.name, group, { it }, candidateFeature, process)
 
-/** The stage list in Jiten's order (C# caches it per instance in _tokenStages; so does [MorphologicalAnalyser.tokenStages]). */
 internal fun MorphologicalAnalyser.buildTokenStages(): List<TokenStage> = listOf(
     stage(TokenStageGroup.Split, this::splitOovGarbageTokens, TokenFeatures.OovGarbage),
     stage(TokenStageGroup.Split, this::splitCompoundAuxiliaryVerbs),
@@ -99,7 +96,6 @@ internal fun MorphologicalAnalyser.runPipeline(input: MutableList<WordInfo>): Mu
         }
 
         if (stage.requiredFeatures != TokenFeatures.None && (features and stage.requiredFeatures) == TokenFeatures.None) {
-            // A stale set bit only costs a no-op run, but a skip must never trust a stale clear bit.
             if (featuresStale) {
                 features = TokenFeatureScanner.scan(wordInfos)
                 featuresStale = false
@@ -108,7 +104,7 @@ internal fun MorphologicalAnalyser.runPipeline(input: MutableList<WordInfo>): Mu
         }
 
         val prev = wordInfos
-        wordInfos = stage.apply(wordInfos, candidateScan) // TrackStage without diagnostics
+        wordInfos = stage.apply(wordInfos, candidateScan)
 
         if (StageDebug) println("[stage] ${stage.name}: ${wordInfos.joinToString("|") { it.text }}")
 
@@ -116,7 +112,6 @@ internal fun MorphologicalAnalyser.runPipeline(input: MutableList<WordInfo>): Mu
             featuresStale = true
             candidateScanDirty = true
         } else if (!stage.usesCandidatePositions) {
-            // In-place edits leave the list reference unchanged, so candidate positions must still be rescanned.
             candidateScanDirty = true
         }
     }

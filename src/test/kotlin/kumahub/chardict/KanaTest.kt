@@ -5,7 +5,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
-/** Bee's `kana.rs` tests (MIT, see NOTICE.md): the 150 `assert_eq!(fn("in"), "out")` cases as a table, and the kanji ranges. */
 class KanaTest {
     @Test fun casesFromBeesTests() {
         assertTrue(KANA_CASES.size >= 150)

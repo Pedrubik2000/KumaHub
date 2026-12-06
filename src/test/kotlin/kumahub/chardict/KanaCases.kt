@@ -1,6 +1,5 @@
 package kumahub.chardict
 
-// Generated from the assert_eq!(fn("in"), "out") cases of Bee's kana.rs tests (MIT, see NOTICE.md).
 internal val KANA_CASES: List<Triple<String, String, String>> = listOf(
     Triple("kataToHira", "アイウエオ", "あいうえお"),
     Triple("kataToHira", "カキクケコ", "かきくけこ"),

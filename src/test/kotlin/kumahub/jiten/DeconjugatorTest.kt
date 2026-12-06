@@ -1,4 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Tests/DeconjugatorTests.cs
 package kumahub.jiten
 
 import org.junit.Assert.assertEquals
@@ -10,16 +9,11 @@ class DeconjugatorTest {
         val cases = listOf(
             "終わってしまった" to "終わる", "わからない" to "わかる", "みて" to "みる", "作る" to "作る", "なかった" to "ない",
             "選びださねば" to "選びだす",
-            // てしまう → ちゃう/ちまう/じゃう/じまう
             "食べちゃった" to "食べる", "飲んじゃった" to "飲む", "食べちまった" to "食べる", "飲んじまった" to "飲む",
-            // ていく → てく, ておく → とく
             "食べてく" to "食べる", "なってく" to "なる", "飲んでく" to "飲む", "食べとく" to "食べる", "飲んどく" to "飲む",
-            // conditional けりゃ/きゃ, ては → ちゃ
             "食べなくちゃ" to "食べる", "食べなけりゃ" to "食べる", "行かなきゃ" to "行く",
-            // slang negative んない, adjective ねえ
             "わかんない" to "わかる", "つまんない" to "つまる", "すごくねえ" to "すごい",
             "でしょ" to "です", "でしょう" to "です", "行きまひょ" to "行く",
-            // na-adjective adnominal な
             "和やかな" to "和やか", "大切な" to "大切", "静かな" to "静か",
         )
         val deconjugator = Deconjugator()
@@ -32,7 +26,6 @@ class DeconjugatorTest {
         val first = deconjugator.deconjugate("終わってしまった").map(::format)
         val second = deconjugator.deconjugate("終わってしまった").map(::format)
         assertEquals(first, second)
-        // and across instances (the cache is per instance)
         assertEquals(first, Deconjugator().deconjugate("終わってしまった").map(::format))
     }
 
@@ -69,7 +62,6 @@ class DeconjugatorTest {
         assertTrue(stats.misses > 0)
     }
 
-    /** Not in Jiten's tests: the results come sorted by length descending, then ordinal. */
     @Test fun sortedByLengthThenText() {
         val forms = Deconjugator().deconjugate("食べさせられなかった")
         for (i in 1 until forms.size) {

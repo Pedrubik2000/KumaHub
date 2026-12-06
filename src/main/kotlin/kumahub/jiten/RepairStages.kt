@@ -1,15 +1,9 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Stages/MorphologicalAnalyser.RepairStages.cs
 package kumahub.jiten
 
-// C# lines 1-2021 (lines 2022-end are in RepairStages2.kt). Private helpers a stage needs go
-// in this file, file-private; helpers other files use are marked "shared" below.
 
 
-// Shared (C# internal; RepairStages' other half uses it). Verb heads a quotative って attaches to (言う/思う/聞く/考える/感じる);
-// the datte-quote rewrite rule shares this set.
 internal val QuoteVerbHeads: CharArray = charArrayOf('言', '思', '聞', '考', '感')
 
-/** C#'s `HasNonNameCompoundLookup?.Invoke(s) == true`. */
 private fun MorphologicalAnalyser.nonName(s: String): Boolean = hasNonNameCompoundLookup?.invoke(s) == true
 
 private fun isKanji(c: Char) = JapaneseTextHelper.isKanji(c)
@@ -18,7 +12,6 @@ private fun isHiraganaLetter(c: Char) = c in 'ぁ'..'ゖ'
 
 private fun isNounOrCommonNoun(p: PartOfSpeech) = p == PartOfSpeech.Noun || p == PartOfSpeech.CommonNoun
 
-// Sudachi bleeds the っ of 〜っぱなし/っぷり/っぽい into the stem (流|しっ|ぱなし, しっ→知る); っ must head its suffix.
 private val GeminateSuffixes: Map<String, Pair<String, Int>> = hashMapOf(
     "ぱなし" to ("っぱなし" to 1008020),
     "ぷり" to ("っぷり" to 2202980),
@@ -27,7 +20,6 @@ private val GeminateSuffixes: Map<String, Pair<String, Int>> = hashMapOf(
     "ぽさ" to ("っぽい" to 2083720),
 )
 
-// Host must end in kanji or i/e-row kana; an a-row final (やっ|ぱなし = やっぱ+なし) never hosts the suffix.
 private fun canHostGeminateSuffix(stem: String): Boolean =
     stem.isNotEmpty() && (isKanji(stem.last()) || stem.last() in "いきしちにひみりぎじぢびぴえけせてねへめれげぜでべぺ")
 
@@ -37,7 +29,6 @@ internal fun MorphologicalAnalyser.repairGeminateSuffixTheft(words: MutableList<
 
     val deconj = Deconjugator.instance
 
-    // Extends only onto an attested renyoukei (上がり) or orphan kanji (失+い); ワクワク+し stays split so し resolves as する.
     fun stemExtends(prev: WordInfo, candidate: String): Boolean {
         if (candidate.isEmpty()) return false
         val forms = deconj.deconjugate(normalizeToHiragana(candidate))
@@ -80,7 +71,6 @@ internal fun MorphologicalAnalyser.repairGeminateSuffixTheft(words: MutableList<
             consumed = 2
         }
 
-        // Lexicalised 女っぷり stranding a compound's first kanji (巫|女っぷり); いい女っぷり stays whole.
         var rejoinsPrevKanji = false
         if (stemText == null && t.text.length > 3 && t.text.endsWith("っぷり") && i > 0 &&
             toks[i - 1].text.length == 1 && isKanji(toks[i - 1].text[0]) &&
@@ -124,7 +114,6 @@ internal fun MorphologicalAnalyser.repairGeminateSuffixTheft(words: MutableList<
         l.add(i, suffix)
         l.add(i, stem)
 
-        // Rejoins leftward while it deconjugates to an attested verb (上+が+り→上がる); を+飛ばし fails.
         var merges = 0
         var stemIdx = i
         while (stemIdx > 0 && merges < 3) {
@@ -151,7 +140,6 @@ internal fun MorphologicalAnalyser.repairGeminateSuffixTheft(words: MutableList<
     return list ?: wordInfos
 }
 
-// A blob that cuts into two attested words (ハロー|ワーク) belongs to the resegmentation lattice, which scores the cut.
 private fun MorphologicalAnalyser.hasAttestedBipartition(text: String): Boolean {
     for (cutAt in 2..text.length - 2) {
         if (nonName(text.substring(0, cutAt)) && nonName(text.substring(cutAt))) return true
@@ -165,11 +153,9 @@ private fun isKatakanaRunToken(w: WordInfo): Boolean =
         !PosMapper.isNameLikeSudachiNoun(w.partOfSpeech, w.partOfSpeechSection1, w.partOfSpeechSection2, w.partOfSpeechSection3) &&
         w.text.all(JapaneseTextHelper::isKatakanaWordChar)
 
-// Stripped markup leaves unrelated tokens adjacent ([name]アリサ[line]“リア充); merging across the gap makes アリサリア.
 private fun contiguous(a: WordInfo, b: WordInfo): Boolean =
     a.endOffset >= 0 && b.startOffset >= 0 && a.endOffset == b.startOffset
 
-// Loanword head tagged a proper noun with its last mora fused into the particle (ドラ|マで[まで]).
 private fun MorphologicalAnalyser.isNameShredOfMixedToken(toks: List<WordInfo>, i: Int): Boolean {
     if (i + 1 >= toks.size) return false
     val head = toks[i]
@@ -185,7 +171,6 @@ private fun MorphologicalAnalyser.isNameShredOfMixedToken(toks: List<WordInfo>, 
         nonName(head.text + next.text.substring(0, kl))
 }
 
-// Sudachi shreds OOV katakana into junk-attested fragments (ホロ|グラフ); merge if any piece is fragment-shaped (システム|エラー stays).
 internal fun MorphologicalAnalyser.repairKatakanaShreds(words: MutableList<WordInfo>, candidates: List<Int>): MutableList<WordInfo> {
     val wordInfos = words
     if (wordInfos.isEmpty()) return wordInfos
@@ -197,7 +182,6 @@ internal fun MorphologicalAnalyser.repairKatakanaShreds(words: MutableList<WordI
         if (originalIndex <= skipOriginalThrough) continue
         val toks = list ?: wordInfos
         val i = originalIndex + indexDelta
-        // A sentence-final token has no run to extend but can still take the tail-word split.
         if (i < 0 || i >= toks.size) continue
 
         if (!isKatakanaRunToken(toks[i]) && !isNameShredOfMixedToken(toks, i)) continue
@@ -206,21 +190,18 @@ internal fun MorphologicalAnalyser.repairKatakanaShreds(words: MutableList<WordI
         while (end + 1 < toks.size && end - i < 4 && isKatakanaRunToken(toks[end + 1]) && contiguous(toks[end], toks[end + 1]))
             end++
 
-        // A katakana-headed mixed token continues the run (ブロー|アップされる); its hiragana tail splits back off.
         var mixedTail = ""
         var mixedIdx = -1
         if (end + 1 < toks.size && end - i < 4 && toks[end + 1].preMatchedWordId == null && contiguous(toks[end], toks[end + 1])) {
             val cand = toks[end + 1].text
             var kl = 0
             while (kl < cand.length && JapaneseTextHelper.isKatakanaWordChar(cand[kl])) kl++
-            // A kanji tail means the token is its own compound (リア充), not a shredded head plus grammar.
             if (kl >= 1 && kl < cand.length && cand.substring(kl).all(::isHiraganaLetter)) {
                 mixedIdx = end + 1
                 mixedTail = cand.substring(kl)
             }
         }
 
-        // Splits a real loanword tail off an unattested blob (OOV name+レベル); heads under 4 chars defer to the lattice.
         if (end == i && mixedIdx < 0) {
             val text = toks[i].text
             if (text.length >= 7 && hasNonNameCompoundLookup?.invoke(text) != true && !hasAttestedBipartition(text)) {
@@ -269,7 +250,6 @@ internal fun MorphologicalAnalyser.repairKatakanaShreds(words: MutableList<WordI
             continue
         }
 
-        // An attested ≥3-char tail (レベル) stays out of the merge, but a two-piece run still merges whole as name material.
         if (!wholeAttested && mixedIdx < 0) {
             while (end > i + 1 && toks[end].text.length >= 3 && nonName(toks[end].text)) end--
 
@@ -305,30 +285,24 @@ internal fun MorphologicalAnalyser.repairKatakanaShreds(words: MutableList<WordI
     return list ?: wordInfos
 }
 
-// These attach to the FULL preceding compound (滑走路+上, 消去法+的), so 滑走|路上 re-cuts to 滑走路|上.
 private val LocationSuffixChars: Set<Char> = hashSetOf('上', '中', '内', '外', '前', '後', '間', '下', '先', '際', '的')
 
-// Tuned cutoff: 日本|国内 stays, 滑走|路上 re-cuts.
 private const val BoundaryTheftRankDominanceFactor = 4
 
 private val ExpressionSplitParticles = charArrayOf('を', 'が', 'に')
 
-// 当薬 (267598) vs 薬局 (21272) re-cuts; common heads (大学|生, 日本|国) never qualify.
 private const val PrefixTheftMinHeadRank = 50000
 private const val PrefixTheftRankDominanceFactor = 8
 
-// C#'s RareVerbShredMinRank (5000) and RareVerbShredRankRatio (4) are declared here but never read: left out.
 
 private val DemonstrativeHeads = arrayOf("その", "この", "あの", "どの")
 
 private val CopulaOrSuruNegativeTails = setOf(
     "だ", "だっ", "だった", "だったら", "で", "です", "でし",
     "でした", "だろ", "だろう", "じゃ", "じゃない", "じゃなく",
-    // Noun+する-negative (話|しないで), never a shred.
     "しない", "しないで", "しなく", "せず",
 )
 
-// Sudachi splits a conjugated verb's kanji head from its kana tail as unrelated words (会|おう → 会+王).
 internal fun MorphologicalAnalyser.repairKanjiVerbShred(words: MutableList<WordInfo>, candidates: List<Int>): MutableList<WordInfo> {
     val wordInfos = words
     if (wordInfos.size < 2) return wordInfos
@@ -338,8 +312,6 @@ internal fun MorphologicalAnalyser.repairKanjiVerbShred(words: MutableList<WordI
     var list: MutableList<WordInfo>? = null
     var indexDelta = 0
 
-    // A sokuon contraction after a kanji verb stem shifts every cut one char early (探|しっス → 探し|っス); run[1] っ marks it.
-    // (C#'s TryShiftStrandedOkurigana with ref list/indexDelta: a local function over the captured vars.)
     fun tryShiftStrandedOkurigana(i: Int): Boolean {
         val toks = list ?: wordInfos
         val k = toks[i]
@@ -359,7 +331,6 @@ internal fun MorphologicalAnalyser.repairKanjiVerbShred(words: MutableList<WordI
         if (end == i || runLength < 2) return false
 
         val run = (i + 1..end).joinToString("") { toks[it].text }
-        // A small kana leading the run means the sokuon is the stem's own (真|っ赤), not a stolen boundary.
         if (run[0] in "ぁぃぅぇぉっゃゅょゎ" || run[0] !in 'ぁ'..'ゖ') return false
         if (run[1] != 'っ' && run[1] != 'ッ') return false
 
@@ -391,7 +362,6 @@ internal fun MorphologicalAnalyser.repairKanjiVerbShred(words: MutableList<WordI
                 dictionaryForm = piece
                 normalizedForm = piece
                 reading = ""
-                // A shifted って can only be the quotative.
                 partOfSpeech = if (piece == "って") PartOfSpeech.Particle else src.partOfSpeech
                 partOfSpeechSection1 = if (piece == "って") PartOfSpeechSection.AdverbialParticle else src.partOfSpeechSection1
                 startOffset = start
@@ -415,7 +385,6 @@ internal fun MorphologicalAnalyser.repairKanjiVerbShred(words: MutableList<WordI
         var k = toks[i]
         if (k.preMatchedWordId != null) continue
         if (k.text.length != 1 || !isKanji(k.text[0])) continue
-        // 何 heads no verb; its kana continuations are their own words (何|かって).
         if (k.text == "何") continue
 
         if (tryShiftStrandedOkurigana(i)) continue
@@ -425,16 +394,13 @@ internal fun MorphologicalAnalyser.repairKanjiVerbShred(words: MutableList<WordI
         val tail = toks[i + 1]
         if (tail.preMatchedWordId != null) continue
         if (!isNounOrCommonNoun(k.partOfSpeech)) continue
-        // A clause-initial single kanji is a speaker name in script dumps ([name]至[line]“そうなん?” is not 至る).
         if (i == 0 || toks[i - 1].partOfSpeech == PartOfSpeech.Symbol ||
             toks[i - 1].partOfSpeech == PartOfSpeech.SupplementarySymbol ||
             toks[i - 1].partOfSpeech == PartOfSpeech.BlankSpace) continue
         if (tail.text.length < 1 || tail.text.length > 4 || !tail.text.all(::isHiraganaLetter)) continue
         if (tail.partOfSpeech == PartOfSpeech.Particle || tail.partOfSpeech == PartOfSpeech.Auxiliary ||
             tail.partOfSpeech == PartOfSpeech.Symbol || tail.partOfSpeech == PartOfSpeech.SupplementarySymbol) continue
-        // A copula tail belongs to the sentence (目|だった is not 目立った); a complete dictionary-form verb stays (今|いる).
         if (tail.dictionaryForm == "だ" || tail.dictionaryForm == "です" || tail.text in CopulaOrSuruNegativeTails) continue
-        // Same する-negative split one token earlier (話|し|ないで).
         if (tail.text == "し" && i + 2 < toks.size && toks[i + 2].text.startsWith("な")) continue
         if (tail.partOfSpeech == PartOfSpeech.Verb && tail.text == tail.dictionaryForm) continue
 
@@ -463,7 +429,6 @@ internal fun MorphologicalAnalyser.repairKanjiVerbShred(words: MutableList<WordI
     return list ?: wordInfos
 }
 
-// Accepts a dictionary-form verb (探す) or one deconjugation step off one (探し → 探す).
 private fun MorphologicalAnalyser.resolveVerbStem(stem: String, kanji: String): String? {
     if (stem.last() in "うくぐすつぬぶむる" && nonName(stem) && deconjugatesToVerb(stem)) return stem
 
@@ -491,7 +456,6 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
         val b = toks[i + 1]
         if (a.preMatchedWordId != null || b.preMatchedWordId != null) continue
 
-        // An N+particle+V expression swallowed a compound's tail: [素][振りをする].
         val particleAt = if (b.partOfSpeech == PartOfSpeech.Expression && b.text.length > 2)
             b.text.indexOfAny(ExpressionSplitParticles) else -1
         if (a.text.length == 1 && isKanji(a.text[0]) &&
@@ -528,7 +492,6 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
             continue
         }
 
-        // [不時][着し] → [不時着][し]: a suru-noun's last kanji misread as a verb stem (着す).
         if (a.text.all(::isKanji) &&
             isNounOrCommonNoun(a.partOfSpeech) &&
             b.partOfSpeech == PartOfSpeech.Verb && b.text.length >= 2 && b.text[1] == 'し' &&
@@ -553,7 +516,6 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
             continue
         }
 
-        // [ちびっ][こども] → [ちびっこ][ども]: the っ-final word ends one mora into the next token.
         if (a.text.length >= 2 && a.text.last() == 'っ' && b.text.length >= 3 &&
             a.partOfSpeech != PartOfSpeech.Verb && a.partOfSpeech != PartOfSpeech.Auxiliary && a.partOfSpeech != PartOfSpeech.IAdjective &&
             JapaneseTextHelper.isKana(b.text[0]) &&
@@ -577,7 +539,6 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
             continue
         }
 
-        // [当薬][局] → [当][薬局]: a prefix kanji paired into a rare word stole a frequent compound's head.
         if (a.text.length == 2 && a.text.all(::isKanji) &&
             b.text.length == 1 && isKanji(b.text[0]) &&
             isNounOrCommonNoun(a.partOfSpeech) &&
@@ -605,19 +566,15 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
             continue
         }
 
-        // [滑走][路上] → [滑走路][上], [小][動物的] → [小動物][的].
         if ((b.text.length == 2 || b.text.length == 3) && b.text != "時間" && b.text.last() in LocationSuffixChars &&
             b.text.dropLast(1).all(::isKanji) &&
             (isNounOrCommonNoun(a.partOfSpeech) || a.partOfSpeech == PartOfSpeech.Prefix) &&
             (isNounOrCommonNoun(b.partOfSpeech) || b.partOfSpeech == PartOfSpeech.NaAdjective) &&
             a.text.isNotEmpty() && a.text.all(::isKanji) &&
             (a.text.length >= 2 || a.partOfSpeech == PartOfSpeech.Prefix) &&
-            // A numeral head means B is a duration/counter word (二十|時間), never a theft.
             !a.text.all(JapaneseTextHelper::isNumeralChar) &&
             nonName(a.text + b.text.dropLast(1)) &&
-            // B heading its own compound with what follows is genuine (人類|史上|初); 滑走|路上|で is not.
             !(i + 2 < toks.size && nonName(b.text + toks[i + 2].text)) &&
-            // A much more frequent B is its own word (国内 far outranks 日本国, so 日本|国内 stays).
             !run {
                 val bRank = getNonNameCompoundFrequencyRank?.invoke(b.text) ?: return@run false
                 val extRank = getNonNameCompoundFrequencyRank?.invoke(a.text + b.text.dropLast(1))
@@ -647,7 +604,6 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
             continue
         }
 
-        // [その時][系列] → [その][時系列].
         if (a.partOfSpeech == PartOfSpeech.Expression && a.text.length == 3 &&
             a.text.substring(0, 2) in DemonstrativeHeads &&
             isKanji(a.text[2]) &&
@@ -663,7 +619,6 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
                 text = demonstrative
                 dictionaryForm = demonstrative
                 normalizedForm = demonstrative
-                // Keep the first two kana; the stolen kanji's reading length varies (時=トキ, 日=ヒ).
                 reading = if (a.reading.length >= 2) a.reading.substring(0, 2) else ""
                 partOfSpeech = PartOfSpeech.PrenounAdjectival
                 endOffset = if (a.endOffset >= 0) a.endOffset - 1 else -1
@@ -681,7 +636,6 @@ internal fun MorphologicalAnalyser.repairCompoundBoundaryTheft(words: MutableLis
     return list ?: wordInfos
 }
 
-// An OOV intensifier X返る (のさばり返る) drops whole; split to head verb + 返る. Attested 静まり返る fails the lookup gate.
 internal fun MorphologicalAnalyser.repairIntensifierKaeru(words: MutableList<WordInfo>): MutableList<WordInfo> =
     if (hasNonNameCompoundLookup == null) words
     else scanRewrite(words) { tokens, i, _, output -> tryRepairIntensifierKaeru(tokens, i, output) }
@@ -697,13 +651,11 @@ private fun MorphologicalAnalyser.tryRepairIntensifierKaeru(
             !lookup(w.normalizedForm)))
         return 0
 
-    // The head is the normalised form minus 返る, a kana-stable renyoukei (のさばり → のさばる).
     val headStem = w.normalizedForm.dropLast(2)
     var found: String? = null
     for (f in Deconjugator.instance.deconjugate(headStem))
         if (f.tags.any { it.startsWith("v") } && lookup(f.text)) { found = f.text; break }
 
-    // Surface must open with the same kana head (のさばりかえっ).
     val headDict = found
     if (headDict == null || !w.text.startsWith(headStem) || w.text.length <= headStem.length)
         return 0
@@ -715,13 +667,11 @@ private fun MorphologicalAnalyser.tryRepairIntensifierKaeru(
         text = headStem; dictionaryForm = headDict; normalizedForm = headDict
         reading = ""; partOfSpeech = PartOfSpeech.Verb; endOffset = cut
     })
-    // Folds て/た into 返って so it is read neither as quotative って nor as 却って.
     if (suffixSurface.endsWith("っ") && i + 1 < tokens.size && (tokens[i + 1].text == "て" || tokens[i + 1].text == "た")) {
         val next = tokens[i + 1]
         result.add(w.copy().apply {
             text = suffixSurface + next.text; dictionaryForm = "返る"; normalizedForm = "返る"
             reading = ""; partOfSpeech = PartOfSpeech.Verb; preMatchedWordId = 1512150
-            // Deconjugation is kana-side, so the chain is recovered against かえる, not 返る.
             preMatchedConjugations = pinnedConjugationProcess(suffixSurface + next.text, "かえる")
             startOffset = cut; endOffset = next.endOffset
         })
@@ -737,7 +687,6 @@ private fun MorphologicalAnalyser.tryRepairIntensifierKaeru(
     return 1
 }
 
-// A numeral claims 段 (一段|飛ばし), stranding 飛ばし on the fraud noun; reform 段飛ばし. A blanket 段+X rule would split 三段跳び.
 internal fun MorphologicalAnalyser.repairDanTobashi(words: MutableList<WordInfo>): MutableList<WordInfo> =
     scanRewrite(words) { tokens, i, _, output ->
         val w = tokens[i]
@@ -756,7 +705,6 @@ internal fun MorphologicalAnalyser.repairDanTobashi(words: MutableList<WordInfo>
             })
             return@scanRewrite 2
         }
-        // 何段/数段 ("how many / several steps") count as numeral heads.
         if (head.all { JapaneseTextHelper.isNumeralChar(it) || it == '何' || it == '数' }) {
             val result = output()
             val cut = if (w.startOffset >= 0) w.startOffset + head.length else -1
@@ -798,7 +746,6 @@ internal fun MorphologicalAnalyser.repairTankaToTaNKa(words: MutableList<WordInf
     for (i in wordInfos.indices) {
         val word = wordInfos[i]
 
-        // Noun たか after a verb stem is past た + か (言い過ぎ|たか); 鷹/高 after を/の never forms a past tense.
         if (word.partOfSpeech == PartOfSpeech.Noun && word.text == "たか" && result.size > 0) {
             val prevTok = result[result.size - 1]
             val pastForms = deconj.deconjugate(normalizeToHiragana(prevTok.text + "た"))
@@ -827,7 +774,6 @@ internal fun MorphologicalAnalyser.repairTankaToTaNKa(words: MutableList<WordInf
             continue
         }
 
-        // An adjacent を or a possessive の marks the real noun (たんかを吐く, お島の方のたんか).
         if (i + 1 < wordInfos.size && wordInfos[i + 1].text == "を") {
             result.add(word)
             continue
@@ -849,17 +795,14 @@ internal fun MorphologicalAnalyser.repairTankaToTaNKa(words: MutableList<WordInf
         val nEnd = if (word.startOffset >= 0) word.startOffset + 2 else -1
 
         if (prev != null) {
-            // 云う|たんか → 云うた|ん|か.
             if (prev.partOfSpeech == PartOfSpeech.Verb) {
                 val candidateText = prev.text + "た"
                 val forms = deconj.deconjugate(normalizeToHiragana(candidateText))
                 if (forms.any { f -> f.tags.any { it.startsWith('v') } }) shouldSplit = true
             }
 
-            // Any て/で ending takes the た, even one Sudachi tags IAdjective (怖がって|たんか → 怖がってた).
             if (!shouldSplit && (prev.text.endsWith('て') || prev.text.endsWith('で'))) shouldSplit = true
 
-            // Kansai てもうた (ハズレて|もう|たんか → ハズレてもうた|ん|か); matched by text since もう's POS varies.
             if (prev.text == "もう") {
                 val verbBefore = getPrevToken(2)
                 if (verbBefore != null && (verbBefore.text.endsWith('て') || verbBefore.text.endsWith('で'))) {
@@ -883,7 +826,6 @@ internal fun MorphologicalAnalyser.repairTankaToTaNKa(words: MutableList<WordInf
                 }
             }
 
-            // Kansai てしもた (言うて|し|も|たんか → 言うてしもた|ん|か).
             if (prev.text == "も") {
                 val shiToken = getPrevToken(2)
                 if (shiToken != null && shiToken.text == "し") {
@@ -930,7 +872,6 @@ internal fun MorphologicalAnalyser.repairColloquialNegativeNee(words: MutableLis
     for (i in wordInfos.indices) {
         val current = wordInfos[i]
 
-        // Sudachi splits negative ねえ into ね|え after a te-form (入って|ね|え|のに).
         if (current.text == "え" && current.partOfSpeech == PartOfSpeech.Interjection &&
             result.size >= 2 &&
             result[result.size - 1].let { it.text == "ね" && it.partOfSpeech == PartOfSpeech.Particle } &&
@@ -954,7 +895,6 @@ internal fun MorphologicalAnalyser.repairColloquialNegativeNee(words: MutableLis
 
 private val NeeNaiForms = setOf("ない", "ねえ", "ねぇ", "ねー")
 
-/** Sudachi tags らん an adverb, blocking CombineInflections; らんない as an auxiliary reaches the deconjugator. */
 internal fun MorphologicalAnalyser.repairColloquialRanNai(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val wordInfos = words
     if (wordInfos.size < 3) return wordInfos
@@ -999,19 +939,16 @@ private val KnownParticlesAndConjunctions: Set<String> =
 
 private const val SmallVowelKana = "ぁぃぅぇぉァィゥェォ"
 
-/** Collapses a colloquial small-vowel stretch (ちょっとぉ, そんなぁ) back onto its dictionary surface; null = false. */
 private fun MorphologicalAnalyser.tryStripTrailingSmallVowel(w: WordInfo): WordInfo? {
     val lookup = hasNonNameCompoundLookup
     if (lookup == null || w.text.length < 3 || SmallVowelKana.indexOf(w.text.last()) < 0) return null
 
-    // A small vowel from a different row is a digraph (ファ, ティ), not a stretch.
     val row = vowelRowOf(w.text.last())
     if (row < 0 || vowelRowOf(w.text[w.text.length - 2]) != row) return null
 
     for (c in w.text) if (!JapaneseTextHelper.isKana(c) || c == 'ー') return null
 
     val stripped = w.text.dropLast(1)
-    // An attested surface is lexical (ねぇ, もぉ, すげぇ), however same-vowel it looks.
     if (lookup(w.text) || !lookup(stripped)) return null
 
     return w.copy().apply {
@@ -1021,8 +958,6 @@ private fun MorphologicalAnalyser.tryStripTrailingSmallVowel(w: WordInfo): WordI
     }
 }
 
-// IsTrailingSmallVowelRun, C# line 3266 (the other half of RepairStages.cs), file-private here. A trailing run of ≥2
-// identical small vowels (ぇぇぇ) is expressive elongation, not part of a word. Returns coreLen, or null for false.
 private fun isTrailingSmallVowelRun_p1(text: String): Int? {
     val smallVowels = "ぁぃぅぇぉ"
     var i = text.length - 1
@@ -1071,7 +1006,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             }
         }
 
-        // ケドー otherwise matches the KEDO organisation instead of けど.
         if (w.text.length >= 2 && w.text.last() == 'ー' && isNounOrCommonNoun(w.partOfSpeech)) {
             val body = w.text.dropLast(1)
             val allKatakana = body.isNotEmpty() && body.all { it in '゠'..'ヿ' }
@@ -1125,7 +1059,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
 
         val prev = result[result.size - 1]
 
-        // A trailing ー makes Sudachi read んー as a filler (総|ちゃ|んー → 総|ちゃん); ー is discarded.
         if ((current.partOfSpeech == PartOfSpeech.Interjection || current.partOfSpeech == PartOfSpeech.Filler) &&
             current.text.length >= 2 && current.text[0] == 'ん' &&
             current.text.substring(1).all { it == 'ー' } &&
@@ -1139,7 +1072,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             continue
         }
 
-        // Sudachi shreds kana reciprocal 〜あう into interjections (微笑み|あ|う).
         if (current.partOfSpeech == PartOfSpeech.Interjection && current.text == "う" &&
             result.size >= 2 &&
             prev.partOfSpeech == PartOfSpeech.Interjection && prev.text == "あ" &&
@@ -1154,7 +1086,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             continue
         }
 
-        // Intensifying っ-prefix verb (すっ|とぼける → すっとぼける).
         if (current.partOfSpeech == PartOfSpeech.Verb &&
             (prev.partOfSpeech == PartOfSpeech.Adverb || prev.partOfSpeech == PartOfSpeech.Prefix) &&
             prev.text.length == 2 && prev.text.last() == 'っ' &&
@@ -1172,7 +1103,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             continue
         }
 
-        // An elongating ー splits る-verbs (来るー → 来|る|ー, おいしすぎるー → おいし|すぎ|る|ー).
         if (current.partOfSpeech == PartOfSpeech.SupplementarySymbol && current.text == "ー" &&
             result.size >= 2 &&
             prev.text == "る" && prev.partOfSpeech == PartOfSpeech.Noun &&
@@ -1191,7 +1121,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             continue
         }
 
-        // Godan volitional with う lengthened to ー (泳|ご|ー → 泳ごう).
         if (current.partOfSpeech == PartOfSpeech.SupplementarySymbol && current.text == "ー" &&
             result.size >= 2 &&
             prev.text.length == 1 &&
@@ -1222,7 +1151,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             }
         }
 
-        // Same volitional with ー fused into the kana token (遊|ぼー → 遊ぼう).
         if (current.text.length == 2 && current.text.last() == 'ー' &&
             current.text[0] in GodanVolitionalOKana &&
             prev.text.isNotEmpty() && prev.text.all { it in '一'..'鿿' }) {
@@ -1248,7 +1176,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             }
         }
 
-        // An elongating ー splits i-adjective forms (早くー → 早|くー).
         if (current.partOfSpeech == PartOfSpeech.Interjection &&
             current.text.length >= 2 && current.text.last() == 'ー' &&
             current.text.dropLast(1).all { it in '぀'..'ゟ' } &&
@@ -1264,12 +1191,10 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             continue
         }
 
-        // る-verb plus elongating う (ぶつ|かるう → ぶつかる|う).
         if (current.text.endsWith("るう") && current.text.length >= 2) {
             val verbCandidate = prev.text + current.text.dropLast(1)
             val verbHiragana = normalizeToHiragana(verbCandidate)
 
-            // Probes both negatives (食べない for v1, ぶつからない for v5r) and requires the exact candidate back.
             val isValidRuVerb = verbHiragana.endsWith("る") &&
                 (isRuVerb(deconjugator.deconjugate(verbHiragana.dropLast(1) + "ない"), verbHiragana) ||
                     isRuVerb(deconjugator.deconjugate(verbHiragana.dropLast(1) + "らない"), verbHiragana))
@@ -1290,7 +1215,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             }
         }
 
-        // たあ is misread as the particle と (おき|たあ → おきた|あ).
         if (current.text == "たあ") {
             val pastCandidate = prev.text + "た"
             val pastHiragana = normalizeToHiragana(pastCandidate)
@@ -1310,7 +1234,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             }
         }
 
-        // A past tense before ああ gets misread as a na-adjective (いきた|ああ).
         if (current.text == "ああ") {
             val prevHiragana = normalizeToHiragana(prev.text)
 
@@ -1322,8 +1245,6 @@ internal fun MorphologicalAnalyser.repairVowelElongation(words: MutableList<Word
             }
         }
 
-        // Small-vowel run fused onto a conjugation ending (来|やが|れぇぇぇ → やがれ); a noun stem (移|れぇぇぇ) is left.
-        // (As in C#, this reads prev, not result's last element, which the ああ branch may have replaced.)
         if ((prev.partOfSpeech == PartOfSpeech.Verb || prev.partOfSpeech == PartOfSpeech.Auxiliary) &&
             (isNounOrCommonNoun(current.partOfSpeech) || current.partOfSpeech == PartOfSpeech.Interjection)) {
             val coreLen = isTrailingSmallVowelRun_p1(current.text)
@@ -1403,7 +1324,6 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
             }
         }
 
-        // Appearance/hearsay そうだ must be split for the combine stages.
         if (word.text == "そうだ" && word.partOfSpeech == PartOfSpeech.Adverb) {
             val s = split ?: copyAccumulatorUpTo(wordInfos, idx).also { split = it }
             val plusTwo = if (word.startOffset >= 0) word.startOffset + 2 else -1
@@ -1431,7 +1351,6 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
     while (i < source.size) {
         val current = source[i]
 
-        // 飲ん|だ is past, but たくさん|で and さん|だ take the copula.
         if (current.text.endsWith('ん') && current.text.length > 1 && current.text != "ん" &&
             !isNaAdjectiveToken(current) &&
             current.partOfSpeech != PartOfSpeech.Suffix &&
@@ -1457,7 +1376,6 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
             val r = result ?: copyAccumulatorUpTo(source, i).also { result = it }
             var combined = false
 
-            // Explanatory のだ needs the 連体形 (するんだ), so kana し+んだ is 死んだ (なかまもすべてしんだ).
             val prevShi = r.lastOrNull()
             if (i + 1 < source.size && (source[i + 1].text == "だ" || source[i + 1].text == "で") &&
                 prevShi != null && prevShi.text == "し" && prevShi.partOfSpeech == PartOfSpeech.Verb &&
@@ -1487,7 +1405,6 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
                 }
             }
 
-            // Sudachi can tag the verb stem a noun and ん explanatory (喜|んだだろうね).
             val lookup = hasCompoundLookup
             if (!combined && i + 1 < source.size && (source[i + 1].text == "だ" || source[i + 1].text == "で") &&
                 (current.dictionaryForm == "の" || current.dictionaryForm == "ん") &&
@@ -1515,28 +1432,22 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
                 }
             }
 
-            // Sudachi tags an ichidan-stem negative (足り+ん) explanatory, impossible since that ん needs the 連体形.
             val last = r.lastOrNull()
             val misreadStemNegative = (current.dictionaryForm == "の" || current.dictionaryForm == "ん") &&
                 last != null &&
                 last.partOfSpeech == PartOfSpeech.Verb &&
                 last.text.isNotEmpty() &&
                 last.text != last.dictionaryForm &&
-                // After a past/te-form (死んだ+ん, 読んで+ん) ん is explanatory or a slurred ている.
                 last.text.last() !in "ただてで" &&
-                // する's negative is せん; しん is 死ぬ material and すんだ is するんだ.
                 !((last.text == "し" || last.text == "す") && (last.dictionaryForm == "する" || last.dictionaryForm == "為る")) &&
-                // ある's negative is never あん; あんだ is あるんだ.
                 !(last.text == "あ" && (last.dictionaryForm == "ある" || last.dictionaryForm == "有る" || last.dictionaryForm == "在る"))
 
             val negativeWord = if (!combined && (current.dictionaryForm == "ぬ" || misreadStemNegative))
                 tryCombineWithLookback(r, "ん", "ん", deconj, ::isAnyVerbForm) else null
             if (negativeWord != null) {
                 negativeWord.endOffset = current.endOffset
-                // The deconjugator alone prefers the shorter slurred-る path (してん), so chain selection needs this.
                 negativeWord.isSlurredNegative = true
 
-                // [し, ませ] + ん → しません.
                 if (negativeWord.text.endsWith("ません") && r.size > 0) {
                     val verbStem = r[r.size - 1]
                     val candidateText = verbStem.text + negativeWord.text
@@ -1554,7 +1465,6 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
                     }
                 }
 
-                // Lookback stops at られん and strands the stem (認め|られん); loops for chains (食べ+させられん).
                 while (negativeWord.dictionaryForm in VerbIndicatingAuxiliaries && r.size > 0 &&
                     (r[r.size - 1].partOfSpeech == PartOfSpeech.Verb ||
                         (r[r.size - 1].partOfSpeech == PartOfSpeech.Auxiliary &&
@@ -1592,10 +1502,7 @@ internal fun MorphologicalAnalyser.repairNTokenisation(words: MutableList<WordIn
     return if (changed) result!! else source
 }
 
-// C# lines 1787 / 1797 DeconjugatesToVerbInLookup, DeconjugatesToCausativeOrPassiveVerb: only the other half calls them,
-// so they live in RepairStages2.kt (*_p2).
 
-/** さっき loses its き to a following きみ (さっきみごと → さっ|きみ|ごと); み rejoins the next token when that attests. */
 internal fun MorphologicalAnalyser.repairSakkiMoraTheft(words: MutableList<WordInfo>): MutableList<WordInfo> =
     if (hasCompoundLookup == null) words
     else scanRewrite(words) { tokens, i, _, output -> tryRepairSakkiMoraTheft(tokens, i, output) }
@@ -1621,7 +1528,6 @@ private fun MorphologicalAnalyser.tryRepairSakkiMoraTheft(
             text = "み" + following.text
             dictionaryForm = "み" + following.text
             normalizedForm = "み" + following.text
-            // Drops inherited match state; a partial reading is worse than none.
             reading = if (following.reading.isNotEmpty()) "ミ" + following.reading else ""
             partOfSpeech = PartOfSpeech.Noun
             preMatchedWordId = null
@@ -1641,7 +1547,6 @@ private fun MorphologicalAnalyser.tryRepairSakkiMoraTheft(
     return 2
 }
 
-/** Pins a 3×+ mimetic run (ごろごろごろ) to its 2× entry; DictionaryForm holds the 2× key for reading index. */
 internal fun MorphologicalAnalyser.collapseReduplicatedMimetic(words: MutableList<WordInfo>): MutableList<WordInfo> =
     if (getNonNameCompoundWordId == null) words
     else scanRewrite(words) { tokens, i, _, output -> tryCollapseReduplicatedMimetic(tokens, i, output) }
@@ -1661,7 +1566,6 @@ private fun MorphologicalAnalyser.tryCollapseReduplicatedMimetic(
         j++
     }
 
-    // Repeated interjections (はい|はい|はい) are emphasis, and their 2× can be an unrelated word (はいはい → 這い這い).
     if (unitCount < 3 || allInterjections) return 0
     val twoXId = getNonNameCompoundWordId!!(unit + unit) ?: return 0
 
@@ -1679,7 +1583,6 @@ private fun MorphologicalAnalyser.tryCollapseReduplicatedMimetic(
     return j - i
 }
 
-/** C#'s IsKanaUnitRepetition(s, out unit): the unit, or null for false. */
 private fun kanaUnitRepetition(s: String): String? {
     if (s.length < 2 || s.length % 2 != 0 || !JapaneseTextHelper.isAllKana(s)) return null
     val unit = s.substring(0, 2)
@@ -1696,10 +1599,8 @@ private fun isRepetitionOf(s: String, unit: String): Boolean {
     return true
 }
 
-// Lattice pressure blobs hiragana runs into one OOV noun (ってもんじゃねえのかよ) that segments cleanly in isolation.
 internal fun MorphologicalAnalyser.retokeniseOovBlobs(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val wordInfos = words
-    // C#'s config/dic paths and SudachiInterop.StreamingAvailable: the analyser's Sudachi tokenizer.
     if (tokenizer == null || hasNonNameCompoundLookup == null || retokeniseOovDisabled) return wordInfos
 
     var blobs: MutableList<String>? = null
@@ -1715,7 +1616,6 @@ internal fun MorphologicalAnalyser.retokeniseOovBlobs(words: MutableList<WordInf
     try {
         memo = retokeniseBlobs(blobList)
     } catch (ex: Exception) {
-        // A broken native context will not recover for the next blob.
         println("[Warning] RetokeniseOovBlobs: Sudachi failed, disabling retokenisation for this parse: ${ex.message}")
         retokeniseOovDisabled = true
         return wordInfos
@@ -1729,7 +1629,6 @@ internal fun MorphologicalAnalyser.retokeniseOovBlobs(words: MutableList<WordInf
             val r = result ?: copyAccumulatorUpTo(wordInfos, i).also { result = it }
             var off = w.startOffset
             for (rt in retok) {
-                // Memoized pieces are spliced at every occurrence and later stages mutate tokens in place.
                 val piece = rt.copy()
                 piece.startOffset = if (off >= 0) off else -1
                 off = if (off >= 0) off + piece.text.length else -1
@@ -1748,14 +1647,8 @@ private fun MorphologicalAnalyser.isOovBlobCandidate(w: WordInfo): Boolean =
         isNounOrCommonNoun(w.partOfSpeech) &&
         w.text.all { it in 'ぁ'..'ゟ' || it == 'ー' } &&
         !hasNonNameCompoundLookup!!(w.text) &&
-        // A resolvable, different dictionary form marks an earlier repair's merge (わがままな → わがまま), not an OOV blob.
         (w.dictionaryForm == w.text || w.dictionaryForm.isEmpty() || !hasNonNameCompoundLookup!!(w.dictionaryForm))
 
-/**
- * C# sends all blobs in one FFI call, one per line, and the native side analyses each line in isolation (its per-blob
- * fallback gives the same pieces); Sudachi Java tokenises each blob on its own, built as runSudachi builds tokens.
- * The per-request user dictionary CSV has no Sudachi Java equivalent.
- */
 private fun MorphologicalAnalyser.retokeniseBlobs(blobs: List<String>): Map<String, List<WordInfo>?> {
     val tok = tokenizer!!
     val memo = HashMap<String, List<WordInfo>?>(blobs.size)
@@ -1768,4 +1661,3 @@ private fun MorphologicalAnalyser.retokeniseBlobs(blobs: List<String>): Map<Stri
     return memo
 }
 
-// C# line 2009 IsBoundAuxiliaryNegative: only the other half calls it, so it lives in RepairStages2.kt (*_p2).

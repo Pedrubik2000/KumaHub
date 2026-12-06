@@ -1,4 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Tests/RewriteRuleEngineTests.cs
 package kumahub.jiten
 
 import org.junit.Assert.assertEquals
@@ -8,8 +7,6 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-// Exercises the declarative token-rewrite engine (RewriteRules.kt) through the applyRewriteRulesForTesting hook with
-// synthetic rules: no lexicon, no real rule table.
 class RewriteRuleEngineTest {
     private fun tok(
         text: String, pos: PartOfSpeech = PartOfSpeech.Noun, dict: String? = null, reading: String? = null,
@@ -45,7 +42,6 @@ class RewriteRuleEngineTest {
     }
 
     @Test fun onePin_LeavesUnspecifiedFieldsAsSource() {
-        // A pin that sets only DictForm must not touch NormalizedForm/Reading/POS (fields are independent).
         val rule = RewriteRule("dictonly", RewritePhase.Early,
             arrayOf(TokenPattern(text = "x", requireUnpinned = false)),
             arrayOf(TokenTemplate("", dictForm = "X", pin = 7)))
@@ -58,7 +54,6 @@ class RewriteRuleEngineTest {
     }
 
     @Test fun split_TilesOffsets_TakesReadingsFromTemplates_ResetsPins() {
-        // かって → か + って (offsets 10..13 tile as 10..11 / 11..13); requireUnpinned=false so it fires on a pinned source.
         val rule = RewriteRule("katte", RewritePhase.Early,
             arrayOf(TokenPattern(text = "かって", requireUnpinned = false)),
             arrayOf(
@@ -102,12 +97,10 @@ class RewriteRuleEngineTest {
             ),
             prev = ContextCond(textAnyOf = arrayOf("何", "誰")))
         assertEquals(listOf("何", "か", "って"), texts(run(rule, listOf(tok("何"), tok("かって", start = 1, end = 4)))))
-        // No qualifying prev → rule does not fire.
         assertEquals(listOf("彼", "かって"), texts(run(rule, listOf(tok("彼"), tok("かって", start = 1, end = 4)))))
     }
 
     @Test fun nextContext_Negate_GatesTheRule() {
-        // Fires only when the next token is NOT と.
         val rule = RewriteRule("nashi", RewritePhase.Early,
             arrayOf(TokenPattern(text = "ナシ")),
             arrayOf(TokenTemplate("", dictForm = "なし", pin = 1)),
@@ -137,7 +130,6 @@ class RewriteRuleEngineTest {
         val rule = RewriteRule("pin", RewritePhase.Early,
             arrayOf(TokenPattern(text = "だろー")),
             arrayOf(TokenTemplate("", dictForm = "だろう", pin = 1928670)))
-        // Token already carries a pin → default requireUnpinned means the rule leaves it alone.
         assertEquals(42, run(rule, listOf(tok("だろー", start = 0, end = 3, pin = 42)))[0].preMatchedWordId)
     }
 
@@ -153,7 +145,6 @@ class RewriteRuleEngineTest {
         val rule = RewriteRule("late-only", RewritePhase.Late,
             arrayOf(TokenPattern(text = "だろー")),
             arrayOf(TokenTemplate("", dictForm = "だろう", pin = 1)))
-        // Asking for the Early phase must not fire a Late rule.
         assertNull(run(rule, listOf(tok("だろー", start = 0, end = 3)), RewritePhase.Early)[0].preMatchedWordId)
         assertEquals(1, run(rule, listOf(tok("だろー", start = 0, end = 3)), RewritePhase.Late)[0].preMatchedWordId)
     }
@@ -186,7 +177,6 @@ class RewriteRuleEngineTest {
         assertTrue(e.message!!.contains("must specify a Reading"))
     }
 
-    // Not in Jiten's tests: the real table passes the load-time validation (C# checks it at type load).
     @Test fun realTableValidates() {
         val words = mutableListOf(tok("犬"))
         assertSame(words, MorphologicalAnalyser(null).applyTokenRewriteRulesEarly(words))

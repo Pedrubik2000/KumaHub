@@ -3,10 +3,6 @@ package kumahub.glossary
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/**
- * The TV word card numbers each line as a meaning (Pedro, 2026-12-01): がら空き's first meaning was a lone "•",
- * Sankoku's first was the headword, JMdict ES read "1 1. conjunto". Real entries from his TV's dictionaries.
- */
 class GlossaryMeaningLinesTest {
     private fun lines(name: String) = GlossaryNodes.meaningLines(GlossaryNodes.build(javaClass.classLoader!!.getResource("kumahub/gloss/$name.json")!!.readText()))
 

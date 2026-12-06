@@ -1,7 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Data/AmountCombinations.cs
 package kumahub.jiten
 
-/** Numeral + counter pairs CombineAmounts joins (CombineStages). */
 internal object AmountCombinations {
     val combinations: Set<Pair<String, String>> = hashSetOf(
         "０" to "時",

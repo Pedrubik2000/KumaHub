@@ -3,7 +3,6 @@ package kumahub.jiten
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
-/** Which ー the stand-in for Jiten's TrailingKanaProlongedPlugin leaves out of Sudachi's input. */
 class TrailingProlongedMarksTest {
     private fun marks(line: String) = MorphologicalAnalyser.trailingKanaProlongedMarks(line)
 

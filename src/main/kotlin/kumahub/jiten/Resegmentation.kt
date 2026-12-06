@@ -1,14 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Resegmentation/ResegmentationEngine.cs,
-// ResegmentationModels.cs, ResegmentationScorer.cs, UncertaintyDetector.cs
-//
-// C#'s lookups / frequencyRanks / wordMeta parameters are all [JitenLexicon] (lexicon.lookup, wordFrequencyRank,
-// wordMeta/hasPos/primaryPos/isTrueName); where C# lets frequencyRanks or wordMeta be null (FindBestPath, FindSpans,
-// ScorePosTransitions) they stay separate nullable JitenLexicon parameters. marginMap keys are Pair(sentenceIndex,
-// wordIndex); its margins are ProcessWord's form-candidate margins (not Sudachi boundary margins). Diagnostics and the
-// JITEN_RESEG_DEBUG trace are left out. Only Parser.cs calls in (the two entry points below).
 package kumahub.jiten
 
-// ResegmentationModels.cs
 
 internal data class SpanTokenCandidate(val startChar: Int, val length: Int, val wordIds: List<Int>)
 
@@ -22,11 +13,9 @@ internal class UncertainSpan(
     val text: String = "",
     val position: Int = 0,
     val length: Int = 0,
-    /** Span resolves only to JMnedict names (ひとつだけ → 一ッ岳); only a multi-segment path (一つ+だけ) counts. */
     val nameOnly: Boolean = false,
 )
 
-// ResegmentationEngine.cs
 
 internal object ResegmentationEngine {
     private const val MinAcceptScore = 25
@@ -56,18 +45,18 @@ internal object ResegmentationEngine {
                     path = trySplitCompoundNumeral(span.text, lexicon) ?: continue
                 } else {
                     val p = ResegmentationScorer.findBestPath(span.text, lexicon, lexicon,
-                        forbidFullSpanEdge = span.nameOnly, wordMeta = lexicon) ?: continue // no path found
+                        forbidFullSpanEdge = span.nameOnly, wordMeta = lexicon) ?: continue
                     val rejected = when {
-                        !p.isComplete(span.text.length) -> true // path incomplete
-                        p.segments.size <= 1 -> true // single segment
-                        p.segments.size > (span.text.length + 1) / 2 -> true // too fragmented
+                        !p.isComplete(span.text.length) -> true
+                        p.segments.size <= 1 -> true
+                        p.segments.size > (span.text.length + 1) / 2 -> true
                         hasBadSingleKana(p, span.text) -> true
-                        isReduplicatedKanaSplit(p, span.text, lexicon) -> true // reduplicated mimetic
+                        isReduplicatedKanaSplit(p, span.text, lexicon) -> true
                         isKatakanaConjugatedWordSpelling(span.text, lexicon) -> true
                         hasSuruConjugationTail(p, span.text) -> true
                         hasShortPureNameSegment(p, lexicon) -> true
                         hasNameSegmentOutsidePersonContext(p, span, sentence, lexicon) -> true
-                        ResegmentationScorer.scorePath(p, lexicon, span.text) < 0 -> true // negative path score
+                        ResegmentationScorer.scorePath(p, lexicon, span.text) < 0 -> true
                         else -> false
                     }
                     if (rejected) continue
@@ -93,7 +82,6 @@ internal object ResegmentationEngine {
         }
     }
 
-    /** True when any sentence changed. */
     fun tryResegmentLowConfidenceTokens(
         sentences: List<SentenceInfo>,
         lexicon: JitenLexicon,
@@ -159,7 +147,6 @@ internal object ResegmentationEngine {
         return result
     }
 
-    // Splits at the last place marker (五十七 → 五十+七); a piece JMnedict has only as a name (二十三) splits further.
     private fun trySplitCompoundNumeral(text: String, lexicon: JitenLexicon): SpanPath? {
         for (i in text.length - 1 downTo 1) {
             if (text[i - 1] !in "十百千万億兆") continue
@@ -182,7 +169,6 @@ internal object ResegmentationEngine {
         return null
     }
 
-    // Drops all-Name/Unknown entries, including JMnedict "unclass" (五十五 "Isoi"), unlike IsTrueName.
     private fun nonNameLookupIds(text: String, lexicon: JitenLexicon): List<Int>? {
         val ids = lexicon.lookup(text)
         if (ids == null || ids.isEmpty()) return null
@@ -193,12 +179,10 @@ internal object ResegmentationEngine {
         return filtered.ifEmpty { null }
     }
 
-    // Short pure-name segments shred OOV names (ファルマ → ファ+ルマ); long ones are real (ラムシャーリー → ラム+シャーリー).
     private fun hasShortPureNameSegment(path: SpanPath, lexicon: JitenLexicon): Boolean {
         for (s in path.segments) {
             if (s.length > 2) continue
 
-            // IsTrueName, since JMnedict "unclass" entries cover real slang like ダサ.
             var anyName = false
             var allNameLike = true
             for (id in s.wordIds) {
@@ -214,7 +198,6 @@ internal object ResegmentationEngine {
         return false
     }
 
-    // Suffixes that license a name segment (南アルプス市); without one it is a shred (ブリタニカ → ブリ+タニカ).
     private val NameContextSuffixes: Set<String> = TransitionRuleSets.HonorificSuffixes + setOf(
         "さま", "君", "どの", "先生", "先輩", "嬢", "卿",
         "市", "町", "村", "区", "郡", "県", "府", "都", "駅", "山", "川", "島", "湖", "港", "橋",
@@ -224,13 +207,11 @@ internal object ResegmentationEngine {
     private fun hasNameSegmentOutsidePersonContext(
         path: SpanPath, span: UncertainSpan, sentence: SentenceInfo, lexicon: JitenLexicon,
     ): Boolean {
-        // Re-splitting a name-only span into names is the intended outcome, whatever the context.
         if (span.nameOnly) return false
 
         val word = sentence.words[span.wordIndex].word
         if (word.isPersonNameContext) return false
 
-        // A katakana particle marks a styled sentence (ボクノナマエハ) where name-like fragments are fine.
         for (s in path.segments)
             if (s.length == 1 && ResegmentationScorer.isKatakanaParticleChar(span.text[s.startChar])) return false
 
@@ -246,7 +227,6 @@ internal object ResegmentationEngine {
 
             if (!anyName || !allName) continue
 
-            // The following surface is the next segment, or the next sentence token for a span-final one.
             val following = if (j + 1 < path.segments.size) path.segments[j + 1].let { span.text.substring(it.startChar, it.startChar + it.length) }
             else if (span.wordIndex + 1 < sentence.words.size) sentence.words[span.wordIndex + 1].word.text
             else null
@@ -256,14 +236,12 @@ internal object ResegmentationEngine {
         return false
     }
 
-    // A bare する-conjugation tail only matches noun homographs (キャッキャウフフした must not shed 舌).
     private fun hasSuruConjugationTail(path: SpanPath, text: String): Boolean {
         val last = path.segments.last()
         val tail = text.substring(last.startChar, last.startChar + last.length)
         return tail == "し" || tail == "した" || tail == "して"
     }
 
-    // A katakana-spelled conjugated word is one word (オカシクナイ → おかしい), never fragments like オカ|シク.
     private fun isKatakanaConjugatedWordSpelling(text: String, lexicon: JitenLexicon): Boolean {
         if (text.length < 3 || !JapaneseTextHelper.isAllKatakana(text)) return false
 
@@ -278,7 +256,6 @@ internal object ResegmentationEngine {
         return false
     }
 
-    // A repeated kana segment is one mimetic (ずりずり), except repeated interjections (はいはいはい) which stay split.
     private fun isReduplicatedKanaSplit(path: SpanPath, text: String, lexicon: JitenLexicon): Boolean {
         if (path.segments.size < 2) return false
 
@@ -295,7 +272,6 @@ internal object ResegmentationEngine {
         return true
     }
 
-    // Frequent single kana (リ/ン) shred OOV names (ゴブリン → ゴ+ブ+リ+ン); leading お/ご and katakana particles (オマエガ) pass.
     private fun hasBadSingleKana(path: SpanPath, text: String): Boolean {
         for (s in path.segments) {
             if (s.length != 1 || !isKana(text[s.startChar])) continue
@@ -310,7 +286,6 @@ internal object ResegmentationEngine {
 
     private const val CompoundTailVerbRankAdvantage = 2
 
-    // Segments born here skip ApplyContextPins; ナシ means 無し, but the pear 梨 would win the rank tiebreak.
     private val SegmentSurfacePins = mapOf("ナシ" to 1529560, "オラ" to 2080360)
 
     private fun replaceSpan(sentence: SentenceInfo, span: UncertainSpan, path: SpanPath, lexicon: JitenLexicon) {
@@ -339,7 +314,6 @@ internal object ResegmentationEngine {
                 else seg.wordIds.toMutableList()
             }
 
-            // An unattested compound's tail is a nominalised verb (逆回し → 回す) unless the noun is nearly as frequent (越し).
             if (segIdx > 0 && !surfacePinned) {
                 val verb = VerbStemLookup.find(text, replacement.reading, lexicon)
                 if (verb != null && rankOf(verb.wordId).toLong() * CompoundTailVerbRankAdvantage < seg.wordIds.minOf { rankOf(it) })
@@ -354,7 +328,6 @@ internal object ResegmentationEngine {
     }
 }
 
-// ResegmentationScorer.cs
 
 internal object ResegmentationScorer {
     private const val MaxSpanLength = 14
@@ -363,7 +336,6 @@ internal object ResegmentationScorer {
     private const val BeamWidth = 16
     private const val KanaReadingFragmentMaxRank = 10000
 
-    /** Single-kana particles valid in katakana-styled text (オマエガ来イ); other single kana are shred noise. */
     fun isKatakanaParticleChar(c: Char): Boolean = c in "ガヲニハヘデトモカノ"
 
     private fun isKatakanaRunChar(c: Char) = JapaneseTextHelper.isKatakanaWordChar(c)
@@ -377,7 +349,6 @@ internal object ResegmentationScorer {
         var len = maxLen
         while (len >= 1 && result.size < MaxEdgesPerStart) {
             val l = len--
-            // Single-kana noise (リ/ン) crowds correct paths out of the beam; mirrors the engine's HasBadSingleKana gate.
             if (l == 1 && JapaneseTextHelper.isKana(spanText[startPos])
                 && !(startPos == 0 && (spanText[startPos] == 'お' || spanText[startPos] == 'ご'))
                 && !isKatakanaParticleChar(spanText[startPos])
@@ -399,7 +370,6 @@ internal object ResegmentationScorer {
         return result
     }
 
-    // Verb-only matches (スク→空く) are never components; suffix-only (ディ→デー) only close a span, prefix-only only open one.
     private fun isPlausibleSegment(edge: SpanTokenCandidate, wordMeta: JitenLexicon, isFirst: Boolean, isFinal: Boolean): Boolean {
         for (id in edge.wordIds) {
             val meta = wordMeta.wordMeta(id) ?: return true
@@ -462,7 +432,6 @@ internal object ResegmentationScorer {
     ): SpanPath? {
         if (spanText.isEmpty() || spanText.length > MaxSpanLength) return null
 
-        // partialScore must track ScorePath's per-segment additive terms.
         val beamByPos = HashMap<Int, MutableList<BeamState>>()
         beamByPos[0] = mutableListOf(BeamState(0, 0, 0, emptyList()))
 
@@ -473,17 +442,14 @@ internal object ResegmentationScorer {
             if (states.isNullOrEmpty()) continue
 
             val edges = buildEdges(spanText, pos, lookups)
-            // For a name-only span the whole-span edge just re-finds the bad name.
             if (forbidFullSpanEdge && pos == 0)
                 edges.removeAll { it.length == spanText.length }
-            // A katakana fragment attested only via a rare kanji word's reading (アンブ → 安否) is coincidence.
             if (filterKatakanaFragments && frequencyRanks != null)
                 edges.removeAll { e ->
                     e.length < spanText.length &&
                         !lookups.containsKey(spanText.substring(e.startChar, e.startChar + e.length)) &&
                         e.wordIds.none { id -> frequencyRanks.wordFrequencyRank(id)?.let { it <= KanaReadingFragmentMaxRank } == true }
                 }
-            // Pure-katakana only: kana-normalised lookup invents verb/suffix readings (テラバイトディスク → ディ|スク).
             if (filterKatakanaFragments)
                 edges.removeAll { e ->
                     e.length <= 2 && e.length < spanText.length &&
@@ -491,7 +457,6 @@ internal object ResegmentationScorer {
                         !(e.length == 1 && pos == 0 && spanText[0] == 'ド') &&
                         !isPlausibleSegment(e, wordMeta!!, pos == 0, pos + e.length == spanText.length)
                 }
-            // Mixed spans never cut inside a katakana run (ポンコツ車 → ポンコツ|車); pure katakana may (テラバイト|ディスク).
             if (!JapaneseTextHelper.isAllKatakana(spanText))
                 edges.removeAll { e ->
                     pos + e.length < spanText.length &&
@@ -515,7 +480,6 @@ internal object ResegmentationScorer {
 
             for (bucket in beamByPos.values) {
                 if (bucket.size > beamWidth) {
-                    // C#'s List.Sort is an unstable introsort; the tie order decides which states survive the cut.
                     DotNetSort.sort(bucket, if (frequencyRanks != null) partialScoreOrder else structuralOrder)
                     bucket.subList(beamWidth, bucket.size).clear()
                 }
@@ -525,13 +489,11 @@ internal object ResegmentationScorer {
         val completeStates = beamByPos[spanText.length]
         if (completeStates.isNullOrEmpty()) return null
 
-        // A final single kana is allowed since it is usually a particle (ガ/ニ/ヲ).
         val maxSegments = (spanText.length + 1) / 2
         var validStates = completeStates.filter { it.segCount <= maxSegments && !hasNonTerminalSingleCharKana(it.segs, spanText) }.toMutableList()
         if (validStates.isEmpty()) validStates = completeStates.filter { it.segCount <= maxSegments }.toMutableList()
         if (validStates.isEmpty()) validStates = completeStates
 
-        // 3+ short katakana fragments (コーポ|レイ|テッド) are an OOV loanword; two-piece splits (テラバイト|ディスク) stay.
         if (filterKatakanaFragments && spanText.length >= 5) {
             validStates.removeAll { s ->
                 s.segs.size >= 3 && s.segs.all { it.length < 4 } &&
@@ -541,7 +503,6 @@ internal object ResegmentationScorer {
         }
 
         if (frequencyRanks != null) {
-            // ScorePath adds structural bonuses the partial score omits.
             return validStates.map { SpanPath(it.segs) }.maxByOrNull { scorePath(it, frequencyRanks, spanText) }
         }
 
@@ -556,7 +517,6 @@ internal object ResegmentationScorer {
         score -= 15 * path.segments.size
 
         var noWeakSingleCharSegments = true
-        // A single Latin char is noise only in an all-Latin span (ＤＡＴＡ → Ｄ+ＡＴＡ), not before a word (Ｂ+メロ).
         val spanAllLatin = spanText != null && JapaneseTextHelper.isAllLatin(spanText)
         for (seg in path.segments) {
             totalLength += seg.length
@@ -663,10 +623,6 @@ internal object ResegmentationScorer {
     }
 }
 
-/**
- * .NET's List<T>.Sort (ArraySortHelper introsort: insertion sort up to 16 items, median-of-three quicksort, heapsort
- * past the depth limit), so tied beam states keep Jiten's order; Kotlin's stable sortWith would keep different ones.
- */
 internal object DotNetSort {
     fun <T> sort(list: MutableList<T>, cmp: Comparator<in T>) {
         if (list.size > 1) introSort(list, 0, list.size, 2 * (31 - Integer.numberOfLeadingZeros(list.size) + 1), cmp)
@@ -678,7 +634,6 @@ internal object DotNetSort {
         if (cmp.compare(a[i], a[j]) > 0) swap(a, i, j)
     }
 
-    // Sorts a[lo, lo + size)
     private fun <T> introSort(a: MutableList<T>, lo: Int, size: Int, depth: Int, cmp: Comparator<in T>) {
         var partitionSize = size
         var depthLimit = depth
@@ -748,7 +703,6 @@ internal object DotNetSort {
     }
 }
 
-// UncertaintyDetector.cs
 
 internal object UncertaintyDetector {
     val SkipPos: Set<PartOfSpeech> = setOf(
@@ -776,7 +730,6 @@ internal object UncertaintyDetector {
             if (word.partOfSpeech in SkipPos) continue
             if (protectedSurfaces != null && word.text in protectedSurfaces) continue
 
-            // Compound numerals (五十七) are Sudachi OOV and often match only JMDict names, so always flag them.
             var nameOnly = false
             val isCompoundNumeral = word.partOfSpeechSection1 == PartOfSpeechSection.Numeral && word.text.length > 1
             if (!isCompoundNumeral) {
@@ -784,7 +737,6 @@ internal object UncertaintyDetector {
                 val dictMatch = word.dictionaryForm != word.text && word.dictionaryForm.isNotEmpty() &&
                     hasMatch(word.dictionaryForm, lookups)
                 if (textMatch || dictMatch) {
-                    // An all-hiragana token matching only JMnedict names (ひとつだけ → 一ッ岳) is a misparsed word run.
                     val pureNameOnly = wordMeta != null &&
                         JapaneseTextHelper.isAllHiragana(word.text) &&
                         isPureNameOnlyMatch(word.text, lookups, wordMeta) &&
@@ -816,7 +768,6 @@ internal object UncertaintyDetector {
         return false
     }
 
-    // A verb/adjective-derived match means the token is not name-only, whatever the lookup entries say.
     private fun isPureNameOnlyMatch(text: String, lookups: JitenLexicon, wordMeta: JitenLexicon): Boolean {
         val hira = try { KanaConverter.toNormalizedHiragana(text) } catch (_: Exception) { text }
 

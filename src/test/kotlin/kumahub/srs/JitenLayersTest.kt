@@ -13,7 +13,6 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
 
-/** The Jiten layer next to kumapie's list and the marks: local, added up, and shared with the hub as a delta. */
 class JitenLayersTest {
     @TempDir lateinit var dir: File
     private val open = mutableListOf<SqlDb>()
@@ -23,7 +22,6 @@ class JitenLayersTest {
 
     private fun imp(vararg w: String) = KnownImport(0, w.toSet())
 
-    /** kumapie's hub for `known.ja`: the newer time replaces the whole list; a sync sends our pending list first, then takes the answer. */
     private class Hub(var time: Long, var words: Set<String>) {
         fun sync(s: Srs) {
             s.pendingShared()?.let { (t, w) -> if (t > time) { time = t; words = w.toSet() } }
@@ -39,10 +37,10 @@ class JitenLayersTest {
         s.replaceMarked(setOf("空", "鳥"))
         assertEquals(JitenState(77, 10000, listOf("particles", "counters"), 3), s.jitenImport())
         val l = s.knownLayers()
-        assertEquals(KnownLayers(2, 2, 1, 5), l) // kumapie 犬, 猫\tねこ; Jiten not in it: 鳥, は; marks in neither: 空
+        assertEquals(KnownLayers(2, 2, 1, 5), l)
         assertEquals(l.total, s.knownKeys().size)
         assertTrue(s.isKnown("鳥", "とり") && s.isKnown("猫", "ねこ") && s.isKnownSpelling("は") && s.isKnownSpelling("空"))
-        s.replaceKnown(emptySet()) // a sync
+        s.replaceKnown(emptySet())
         val after = s.knownLayers()
         assertEquals(KnownLayers(0, 3, 1, 4), after)
         assertEquals(after.total, s.knownKeys().size)
@@ -71,7 +69,7 @@ class JitenLayersTest {
         assertEquals(JitenState(9, 1, emptyList(), 1), importJiten(s, 1, emptyList(), k))
         val bad = JitenKnown({ _, _ -> throw IOException("offline") }, { 9L })
         assertThrows(IOException::class.java) { importJiten(s, 1, emptyList(), bad) }
-        assertEquals(1, s.jitenImport().count) // a failed import keeps the old layer
+        assertEquals(1, s.jitenImport().count)
     }
 
     @Test fun anImportIsADeltaAppliedToTheHubsNewestListAndSentOnce() {
@@ -79,13 +77,13 @@ class JitenLayersTest {
         hub.sync(s)
         assertEquals(null, s.pendingShared())
         s.replaceJiten(imp("a", "b"), 2, emptyList())
-        assertEquals(null, s.pendingShared()) // nothing built at import time
-        hub.words = setOf("hub1", "hub3"); hub.time = 20 // kumapie changed meanwhile: that is the base
+        assertEquals(null, s.pendingShared())
+        hub.words = setOf("hub1", "hub3"); hub.time = 20
         hub.sync(s)
         val (t, w) = s.pendingShared()!!
         assertTrue(t > 20)
         assertEquals(listOf("a", "b", "hub1", "hub3"), w)
-        hub.sync(s) // sent
+        hub.sync(s)
         assertEquals(setOf("a", "b", "hub1", "hub3"), hub.words)
         assertEquals(null, s.pendingShared())
         hub.sync(s)
@@ -97,26 +95,26 @@ class JitenLayersTest {
         val a = store("a"); val b = store("b")
         hub.sync(a); hub.sync(b)
         a.replaceJiten(imp("a1"), 1, emptyList())
-        b.replaceJiten(imp("b1"), 1, emptyList()) // from the same stale base {k1}
-        hub.sync(a); hub.sync(a) // A's delta applied, then sent
+        b.replaceJiten(imp("b1"), 1, emptyList())
+        hub.sync(a); hub.sync(a)
         assertEquals(setOf("k1", "a1"), hub.words)
-        hub.sync(b); hub.sync(b) // B takes A's list as the base, adds its own
+        hub.sync(b); hub.sync(b)
         assertEquals(setOf("k1", "a1", "b1"), hub.words)
         hub.sync(a)
         assertEquals(setOf("k1", "a1", "b1"), a.sharedWords())
     }
 
     @Test fun aSlideDownRemovesOnlyWhatThisDeviceAddedAndIsNotMined() {
-        val hub = Hub(10, setOf("k1", "x")) // x is kumapie's own (its own Jiten import overlaps ours)
+        val hub = Hub(10, setOf("k1", "x"))
         hub.sync(s)
         s.replaceJiten(imp("x", "a", "b", "c"), 4, emptyList())
         hub.sync(s); hub.sync(s)
         assertEquals(setOf("k1", "x", "a", "b", "c"), hub.words)
-        s.addCard("b[b]", "s", "m", null, null, null, JSONObject().put("Reading", "b").toString(), now = 1) // b is mined here
-        s.replaceJiten(imp("a"), 1, emptyList()) // slide down: x (not ours), b (mined) stay; c goes
+        s.addCard("b[b]", "s", "m", null, null, null, JSONObject().put("Reading", "b").toString(), now = 1)
+        s.replaceJiten(imp("a"), 1, emptyList())
         hub.sync(s); hub.sync(s)
         assertEquals(setOf("k1", "x", "a", "b"), hub.words)
-        s.replaceJiten(imp(), 0, emptyList()) // cleared: a goes
+        s.replaceJiten(imp(), 0, emptyList())
         hub.sync(s); hub.sync(s)
         assertEquals(setOf("k1", "x", "b"), hub.words)
         assertEquals(0, s.jitenImport().count)
@@ -132,7 +130,7 @@ class JitenLayersTest {
         hub.sync(s); hub.sync(s)
         s.takeCarded(carded("tablet", 5, "ja|b", "ja|c\t" + "とり", "de|a"), "pc")
         assertEquals(listOf("b", "c\t" + "とり"), s.carded().map { it.first })
-        s.replaceJiten(imp(), 0, emptyList()) // cleared: a goes, b and c are carded on the tablet
+        s.replaceJiten(imp(), 0, emptyList())
         hub.sync(s); hub.sync(s)
         assertEquals(setOf("k1", "b", "c"), hub.words)
     }
@@ -140,18 +138,18 @@ class JitenLayersTest {
     @Test fun cardedReplacesWhatWasKeptAndSkipsOurOwn() {
         s.takeCarded(carded("tablet", 5, "ja|new").put("pc", JSONObject().put("made", 9).put("keys", org.json.JSONArray(listOf("ja|mine")))), "pc")
         assertEquals(listOf("new"), s.carded().map { it.first })
-        s.takeCarded(carded("phone", 6, "ja|newer"), "pc") // the tablet is gone from the answer
+        s.takeCarded(carded("phone", 6, "ja|newer"), "pc")
         assertEquals(listOf("newer"), s.carded().map { it.first })
-        s.forgetShared() // paired with another hub
+        s.forgetShared()
         assertEquals(emptyList<Pair<String, List<String>>>(), s.carded())
     }
 
     @Test fun aReviewedCardIsOneWordInTheTally() {
         s.takeShared(0, emptySet())
-        s.replaceKnown(setOf("猫\tねこ", "猫", "犬")) // a reviewed card holds both keys; 犬 was imported
+        s.replaceKnown(setOf("猫\tねこ", "猫", "犬"))
         s.replaceJiten(KnownImport(1, setOf("猫", "鳥")), 2, emptyList())
         assertEquals(KnownLayers(2, 1, 0, 3), s.knownLayers())
-        s.mark("猫", false) // a reviewed word marked unknown here is no word of any layer
+        s.mark("猫", false)
         assertEquals(KnownLayers(1, 1, 0, 2), s.knownLayers())
     }
 
@@ -159,38 +157,38 @@ class JitenLayersTest {
         val hub = Hub(10, setOf("k"))
         hub.sync(s)
         s.replaceJiten(imp("a"), 1, emptyList())
-        hub.sync(s) // applied: {k, a} pending
-        s.takeShared(5, setOf("x")) // an older hub list: nothing taken, nothing done
+        hub.sync(s)
+        s.takeShared(5, setOf("x"))
         assertEquals(setOf("k", "a"), s.sharedWords())
         assertTrue(s.pendingShared() != null)
-        s.takeShared(Long.MAX_VALUE / 2, setOf("k", "z")) // a newer one without ours: the delta is applied to it
+        s.takeShared(Long.MAX_VALUE / 2, setOf("k", "z"))
         assertEquals(setOf("k", "z", "a"), s.sharedWords())
     }
 
     @Test fun aDeltaWaitsForTheFirstAnswerWithWordsAndAnOlderAnswerDoesNotOverwrite() {
-        s.replaceJiten(imp("a", "b"), 2, emptyList()) // never synced / not paired
+        s.replaceJiten(imp("a", "b"), 2, emptyList())
         assertEquals(null, s.pendingShared())
         assertEquals(emptySet<String>(), s.sharedWords())
         assertTrue(s.isKnownSpelling("a") && s.knownLayers().jiten == 2)
-        s.takeShared(0, null) // an answer without known.ja words: not taken, delta kept
+        s.takeShared(0, null)
         assertEquals(null, s.pendingShared())
-        s.takeShared(10, setOf("hub1", "a")) // the first answer with words: nothing of the hub's lost
+        s.takeShared(10, setOf("hub1", "a"))
         assertEquals(setOf("hub1", "a", "b"), s.sharedWords())
         val (t, w) = s.pendingShared()!!
         assertTrue(t > 10 && w == listOf("a", "b", "hub1"))
-        s.takeShared(5, setOf("old")) // an older hub list: ours stays pending
+        s.takeShared(5, setOf("old"))
         assertEquals(setOf("hub1", "a", "b"), s.sharedWords())
         assertEquals(t to w, s.pendingShared())
-        s.takeShared(t, setOf("hub1", "a", "b")) // merged by the hub
+        s.takeShared(t, setOf("hub1", "a", "b"))
         assertEquals(null, s.pendingShared())
     }
 
     @Test fun anEmptyDeltaSendsNothing() {
-        s.replaceJiten(imp(), 0, emptyList()) // clear before the first sync
+        s.replaceJiten(imp(), 0, emptyList())
         s.takeShared(10, setOf("k"))
         assertEquals(null, s.pendingShared())
         s.replaceJiten(imp("a"), 1, emptyList())
-        s.replaceJiten(imp(), 0, emptyList()) // slide down before the first apply: nothing was ever sent, nothing to remove
+        s.replaceJiten(imp(), 0, emptyList())
         s.takeShared(20, setOf("k"))
         assertEquals(null, s.pendingShared())
         assertEquals(setOf("k"), s.sharedWords())
@@ -205,7 +203,7 @@ class JitenLayersTest {
         s.forgetShared()
         assertEquals(null, s.pendingShared())
         assertEquals(emptySet<String>(), s.sharedWords())
-        s.takeShared(3, setOf("other")) // another hub, older time: still taken whole
+        s.takeShared(3, setOf("other"))
         assertEquals(setOf("other", "a", "c"), s.sharedWords())
         assertTrue(s.pendingShared() != null)
     }

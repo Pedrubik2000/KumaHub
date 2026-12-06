@@ -4,9 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 import kotlin.math.floor
 
-/** Fsrs6 = py-fsrs 6.3.3 (no learning steps, no fuzz): rows from C:\dojo\code\tools\srs\fsrs_ref.py. */
 class Fsrs6Test {
-    /** params set, card, days since the previous rating, rating, R before, S, D, interval after. */
     private class Row(val p: Int, val c: Int, val days: Double, val rating: Int, val r: Double, val s: Double, val d: Double, val ivl: Int)
 
     @Test fun matchesPyFsrs() {
@@ -85,7 +83,6 @@ class Fsrs6Test {
             Row(1, 3, 1.0, 1, 0.9252348705, 0.3823198720, 9.6269710664, 1),
             Row(1, 3, 1.0, 4, 0.7960583419, 1.7048997393, 9.4875505492, 2),
             Row(1, 3, 9.0, 3, 0.6927550473, 5.9555120763, 9.4732913679, 6),
-            // same-day Hard keeps S (py-fsrs 6.3 floors every non-Again same-day increase at 1)
             Row(0, 4, 0.0, 1, 0.0000000000, 0.2120000000, 6.4133000000, 1),
             Row(0, 4, 0.01, 2, 1.0000000000, 0.2120000000, 7.6042097691, 1),
             Row(0, 4, 0.2, 2, 1.0000000000, 0.2120000000, 8.3947911702, 1),

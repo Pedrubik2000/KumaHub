@@ -1,9 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Helpers/MorphologicalAnalyser.RuleData.cs
 package kumahub.jiten
 
-// C#'s private static fields of the partial class, as internal top-level values (names kept; leading _ dropped).
-// The tuple sets keep their insertion order (C# HashSet enumerates in insertion order; CombineStages builds its lookup
-// lists from it).
 
 internal data class SpecialCase3(val first: String, val second: String, val third: String, val pos: PartOfSpeech?)
 
@@ -26,7 +22,6 @@ internal val SpecialCases3: Set<SpecialCase3> = linkedSetOf(
     SpecialCase3("いけす", "か", "ねー", PartOfSpeech.IAdjective),
     SpecialCase3("たら", "し", "たら", PartOfSpeech.Verb),
     SpecialCase3("どう", "あって", "も", PartOfSpeech.Expression),
-    // Checked before SpecialCases2's じゃ+ない so the か is absorbed into じゃないか 2819990.
     SpecialCase3("じゃ", "ない", "か", PartOfSpeech.Expression),
 )
 
@@ -39,13 +34,11 @@ internal val TeFormSubsidiaryVerbs: Set<String> = linkedSetOf(
     "くれる", "呉れる",
     "もらう", "貰う",
     "やる",
-    // 差し上げる is absent: the honorific benefactive is a content verb kept as its own token (判じて + 差し上げる).
     "くださる", "下さる",
     "おく", "置く",
     "みる", "見る",
 )
 
-// Aux for verb + て/で + aux merges; each needs deconjugator rules so the merged token keeps its conjugation info.
 internal val TeFormAuxChainVerbs: Set<String> = linkedSetOf(
     "いる", "居る",
     "ある", "有る",
@@ -66,15 +59,15 @@ internal val CompoundVerbSplitSuffixes: Set<String> = LinkedHashSet(AuxiliaryVer
 
 internal val SpecialCases2: Set<SpecialCase2> = linkedSetOf(
     SpecialCase2("じゃ", "ない", PartOfSpeech.Expression),
-    SpecialCase2("とんでも", "なく", PartOfSpeech.IAdjective), // adverbial とんでもない; Sudachi splits off the adverb とんでも
+    SpecialCase2("とんでも", "なく", PartOfSpeech.IAdjective),
     SpecialCase2("とんでも", "なかっ", PartOfSpeech.IAdjective),
-    SpecialCase2("本当", "に", PartOfSpeech.Adverb), // 本当に 1611580; Sudachi sometimes splits it
-    SpecialCase2("ため", "に", PartOfSpeech.Conjunction), // ために 1157150
-    SpecialCase2("だ", "ろう", PartOfSpeech.Auxiliary), // Sudachi shreds そりゃそうだろう into …だ|ろう(蝋)
-    SpecialCase2("す", "べき", PartOfSpeech.Expression), // classical す + べき → すべき 1006200 (とすべき戦術)
-    SpecialCase2("なさ", "すぎる", PartOfSpeech.Verb), // なさ[ない]+すぎる → ない via さすぎる excess deconj
+    SpecialCase2("本当", "に", PartOfSpeech.Adverb),
+    SpecialCase2("ため", "に", PartOfSpeech.Conjunction),
+    SpecialCase2("だ", "ろう", PartOfSpeech.Auxiliary),
+    SpecialCase2("す", "べき", PartOfSpeech.Expression),
+    SpecialCase2("なさ", "すぎる", PartOfSpeech.Verb),
     SpecialCase2("なさ", "すぎ", PartOfSpeech.Verb),
-    SpecialCase2("近", "すぎ", PartOfSpeech.Verb), // adjective stem + すぎ → 近い via excess deconj
+    SpecialCase2("近", "すぎ", PartOfSpeech.Verb),
     SpecialCase2("近", "すぎる", PartOfSpeech.Verb),
     SpecialCase2("だ", "けど", PartOfSpeech.Conjunction),
     SpecialCase2("だ", "が", PartOfSpeech.Conjunction),
@@ -96,14 +89,14 @@ internal val SpecialCases2: Set<SpecialCase2> = linkedSetOf(
     SpecialCase2("誰", "か", PartOfSpeech.Expression),
     SpecialCase2("すぐ", "に", PartOfSpeech.Adverb),
     SpecialCase2("たしか", "に", PartOfSpeech.Adverb),
-    SpecialCase2("確か", "に", PartOfSpeech.Adverb), // 確かに 1205770
-    SpecialCase2("直", "に", PartOfSpeech.Adverb), // 直に 1430690 (じかに); the bare 直 otherwise reads ちょく
-    SpecialCase2("ゆえ", "に", PartOfSpeech.Conjunction), // 故に 1267130
+    SpecialCase2("確か", "に", PartOfSpeech.Adverb),
+    SpecialCase2("直", "に", PartOfSpeech.Adverb),
+    SpecialCase2("ゆえ", "に", PartOfSpeech.Conjunction),
     SpecialCase2("故", "に", PartOfSpeech.Conjunction),
-    SpecialCase2("とう", "に", PartOfSpeech.Adverb), // 疾うに 1633370; the bare とう otherwise strands on 塔
-    SpecialCase2("そ", "も", PartOfSpeech.Conjunction), // そも 2836401; Sudachi emits archaic pronoun そ + も
-    SpecialCase2("どう", "こう", PartOfSpeech.Adverb), // どうこう 2670710
-    SpecialCase2("何で", "も", PartOfSpeech.Adverb), // 何でも 1611030
+    SpecialCase2("とう", "に", PartOfSpeech.Adverb),
+    SpecialCase2("そ", "も", PartOfSpeech.Conjunction),
+    SpecialCase2("どう", "こう", PartOfSpeech.Adverb),
+    SpecialCase2("何で", "も", PartOfSpeech.Adverb),
     SpecialCase2("ただ", "今", PartOfSpeech.Adverb),
     SpecialCase2("ところ", "で", PartOfSpeech.Conjunction),
     SpecialCase2("度", "に", PartOfSpeech.Expression),
@@ -127,7 +120,7 @@ internal val SpecialCases2: Set<SpecialCase2> = linkedSetOf(
     SpecialCase2("にっ", "と", PartOfSpeech.Adverb),
     SpecialCase2("か", "な", PartOfSpeech.Particle),
     SpecialCase2("わ", "い", PartOfSpeech.Particle),
-    SpecialCase2("だ", "い", PartOfSpeech.Particle), // familiar question marker だい (思っただけだい！)
+    SpecialCase2("だ", "い", PartOfSpeech.Particle),
     SpecialCase2("よう", "です", PartOfSpeech.Expression),
     SpecialCase2("何も", "かも", PartOfSpeech.Expression),
     SpecialCase2("何と", "も", PartOfSpeech.Adverb),
@@ -210,16 +203,13 @@ internal val SpecialCases2: Set<SpecialCase2> = linkedSetOf(
     SpecialCase2("だから", "こそ", PartOfSpeech.Expression),
     SpecialCase2("では", "あるまい", PartOfSpeech.Expression),
     SpecialCase2("に", "於いて", PartOfSpeech.Expression),
-    // user_dic にせよ only wins the lattice after なる; after other verbs Sudachi cuts に+せよ(為る命令形) (成就するにせよ).
     SpecialCase2("に", "せよ", PartOfSpeech.Expression),
-    // Sudachi splits colloquial どっか/どっから as どっ(代名詞)+particle
     SpecialCase2("どっ", "か", PartOfSpeech.Adverb),
     SpecialCase2("どっ", "から", PartOfSpeech.Adverb),
-    // Matches in CombineFinal after CombineTte builds ちゃってぇ; the lookup's small-kana strip resolves なんちゃって.
     SpecialCase2("なん", "ちゃってぇ", PartOfSpeech.Expression),
-    SpecialCase2("ばかり", "に", PartOfSpeech.Expression), // ばかりに 1010250
-    SpecialCase2("それ", "では", PartOfSpeech.Conjunction), // それでは 1406050
-    SpecialCase2("に", "対して", PartOfSpeech.Expression), // に対して 1009800
+    SpecialCase2("ばかり", "に", PartOfSpeech.Expression),
+    SpecialCase2("それ", "では", PartOfSpeech.Conjunction),
+    SpecialCase2("に", "対して", PartOfSpeech.Expression),
     SpecialCase2("いい", "ぞ", PartOfSpeech.Interjection),
     SpecialCase2("に", "よって", PartOfSpeech.Expression),
 )
@@ -229,7 +219,6 @@ internal val SentenceEnders: Set<Char> = hashSetOf('。', '！', '？', '」')
 internal const val StopToken = "|"
 internal const val BatchDelimiter = "|||"
 
-// Private-use char tagging a line-final ）; preprocessing erases line structure, so the tag carries it to the sentence splitter.
 internal const val LineEndParenMark = ''
 
 internal val NCompoundSuffixes: Set<String> =

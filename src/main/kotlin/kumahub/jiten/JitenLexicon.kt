@@ -1,6 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Parser.cs (preloaded maps and
-// lookup helpers), Jiten.Parser/Runtime/ParserRuntime.cs (BuildWordMetadata, BuildKanjiBackedWordIds),
-// Jiten.Core/Data/JMDict/JMDictHelper.cs (LoadNameOnlyWordIds, LoadExpressionWordIds)
 package kumahub.jiten
 
 import java.io.BufferedInputStream
@@ -16,26 +13,7 @@ import java.nio.channels.FileChannel
 import java.nio.file.StandardOpenOption
 import java.util.zip.GZIPInputStream
 
-/**
- * Jiten's word database without Postgres: jiten-lexicon.tsv.gz from tools/kumapie/jiten_lexicon.py (format at the top
- * of that script). It stands in for everything Parser.EnsureInitializedAsync preloads and the JmDictCache serves:
- *
- * - `_lookups` (lookup key -> word ids): [lookup], [containsKey], [keyCount]/[keyAt]/[idsAt] to iterate,
- *   [maxLookupKeyLength] (`_maxLookupKeyLength`; Parser builds `_compoundHashSet` from the keys itself).
- * - `WordMeta` (pos, kana/kanji priority scores with uk and archaic folded in, origin, true name): [wordMeta], or the
- *   allocation-free [priorityScore], [hasPos], [primaryPos], [isTrueName].
- * - `_wordFrequencyRanks`: [wordFrequencyRank]. `_nameOnlyWordIds`: [isNameOnly]. `_expressionWordIds`:
- *   [isExpression]. `_kanjiBackedWordIds`: [isKanjiBacked].
- * - `JmDictCache.GetWordsAsync` (words with forms and senses, no glosses): [getWord].
- * - Not here: `WordFrequencyPriors.Current` (Jiten's observed corpus frequencies; null there means "skip the prior"),
- *   per-form frequencies (`WordFormFrequencies`, only for example sentences and direct lookups) and the DeckWord cache.
- *
- * Plus Parser's lookup helpers ([hasLookupWhere], [lookupWithKanaFallback]) and the ten MorphologicalAnalyser callbacks.
- * Every table is a flat primitive buffer: on the heap after [load] (~95 MB, seconds on a phone), or memory-mapped from
- * the file [write] makes after [map] / [cached] (open + map, no parsing, off the heap; same results, JitenLexiconBinaryTest).
- */
 class JitenLexicon private constructor(
-    // words, ascending id
     private val wordIds: IntBuffer,
     private val posStart: IntBuffer,
     private val posTags: ShortBuffer,
@@ -48,13 +26,11 @@ class JitenLexicon private constructor(
     private val blobStart: IntBuffer,
     private val blob: CharBuffer,
     private val tags: Array<String>,
-    // lookups, ascending UTF-16 key order
     private val keyStart: IntBuffer,
     private val keyChars: CharBuffer,
     private val idStart: IntBuffer,
     private val ids: IntBuffer,
     val maxLookupKeyLength: Int,
-    // JitenParser's _compoundHashSet as the file keeps it (sorted hashes + filter bits); null = built from the keys
     private val compound: Pair<LongBuffer, LongBuffer>?,
 ) {
     private val tagPos: Array<PartOfSpeech> = Array(tags.size) { tags[it].toPartOfSpeech() }
@@ -62,16 +38,13 @@ class JitenLexicon private constructor(
     val wordCount: Int get() = wordIds.limit()
     val keyCount: Int get() = keyStart.limit() - 1
 
-    // --- _lookups ---
 
     fun keyAt(i: Int): String = text(keyChars, keyStart[i], keyStart[i + 1])
     fun idsAt(i: Int): IntArray = IntArray(idStart[i + 1] - idStart[i]) { ids[idStart[i] + it] }
 
-    /** The compound hash set JitenParser probes: mapped from the file, else built from every key's hash. */
     internal fun compoundHashSet(): FilteredHashSet = compound?.let { (sorted, filter) -> FilteredHashSet(sorted, filter) }
         ?: FilteredHashSet(LongArray(keyCount) { hiraRollingHash(keyAt(it)) })
 
-    /** The word ids of a lookup key (C# `_lookups.TryGetValue`), or null. */
     fun lookup(key: String): IntArray? = keyIndex(key).takeIf { it >= 0 }?.let(::idsAt)
 
     fun containsKey(key: String): Boolean = keyIndex(key) >= 0
@@ -98,13 +71,11 @@ class JitenLexicon private constructor(
         return len - key.length
     }
 
-    // --- words ---
 
     private fun wordIndex(id: Int): Int = search(wordIds, id)
 
     fun hasWord(id: Int) = wordIndex(id) >= 0
 
-    /** `_wordFrequencyRanks`: 1 = most frequent; null when the frequency list doesn't have the word. */
     fun wordFrequencyRank(id: Int): Int? = wordIndex(id).takeIf { it >= 0 && ranks[it] > 0 }?.let { ranks[it] }
 
     fun isNameOnly(id: Int) = flag(id, NAME_ONLY)
@@ -118,14 +89,12 @@ class JitenLexicon private constructor(
         return i >= 0 && (flags[i].toInt() and bit) != 0
     }
 
-    /** `WordMeta.TryGetValue(id, out m) ? m.GetPriorityScore(isKana) : null`. */
     fun priorityScore(id: Int, isKana: Boolean): Int? {
         val i = wordIndex(id)
         if (i < 0) return null
         return if (isKana) priorityKana[i].toInt() else priorityKanji[i].toInt()
     }
 
-    /** `Array.IndexOf(meta.Pos, pos) >= 0` (false for an unknown id). */
     fun hasPos(id: Int, pos: PartOfSpeech): Boolean {
         val i = wordIndex(id)
         if (i < 0) return false
@@ -133,7 +102,6 @@ class JitenLexicon private constructor(
         return false
     }
 
-    /** JmDictWordMeta.GetPrimaryPos, or null for an unknown id. */
     fun primaryPos(id: Int): PartOfSpeech? {
         val i = wordIndex(id)
         if (i < 0) return null
@@ -144,7 +112,6 @@ class JitenLexicon private constructor(
         return PartOfSpeech.Noun
     }
 
-    /** Parser.WordMeta[id]; allocates, so hot paths use the accessors above. */
     fun wordMeta(id: Int): JmDictWordMeta? {
         val i = wordIndex(id)
         if (i < 0) return null
@@ -154,7 +121,6 @@ class JitenLexicon private constructor(
 
     private fun origin(i: Int) = if ((flags[i].toInt() and GAIRAIGO) != 0) WordOrigin.Gairaigo else WordOrigin.Unknown
 
-    /** The word as JmDictCache serves it (forms, senses' tags and reading restrictions), or null. */
     fun getWord(id: Int): JmDictWord? {
         val i = wordIndex(id)
         if (i < 0) return null
@@ -181,12 +147,8 @@ class JitenLexicon private constructor(
 
     private fun tagList(s: String): List<String>? = if (s.isEmpty()) null else s.split(',')
 
-    /**
-     * Writes the binary file [map] reads: to a temp file of its own, then moved into place. [source] = (length, ms) of the
-     * tsv it came from, kept in the header for [cached].
-     */
     fun write(file: File, source: Pair<Long, Long> = 0L to 0L) {
-        val tmp = File.createTempFile(file.name, ".tmp", file.absoluteFile.parentFile) // one per writer: two at once never mix
+        val tmp = File.createTempFile(file.name, ".tmp", file.absoluteFile.parentFile)
         val (sorted, filter) = compoundHashSet().let { it.sorted to it.filter }
         try { java.io.BufferedOutputStream(tmp.outputStream(), 1 shl 16).use { out ->
             val head = ByteBuffer.allocate(HEAD).order(ByteOrder.LITTLE_ENDIAN)
@@ -200,7 +162,7 @@ class JitenLexicon private constructor(
             head.putLong(at).putInt(tagBytes.size)
             out.write(head.array())
             var pos = HEAD.toLong()
-            val chunk = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN) // 64 KB at a time: no table-sized copy on the heap
+            val chunk = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN)
             fun room(n: Int) { if (chunk.remaining() < n) { out.write(chunk.array(), 0, chunk.position()); (chunk as java.nio.Buffer).clear() } }
             for ((b, size) in parts) {
                 for (k in 0 until b.limit()) {
@@ -223,9 +185,7 @@ class JitenLexicon private constructor(
         } finally { tmp.delete() }
     }
 
-    // --- Parser.cs lookup helpers ---
 
-    /** Tiers aren't interchangeable; each keeps the exact conversion its call sites rely on. */
     enum class KanaFallback { None, ToNormalizedHiragana, ToHiraganaKeepLongVowelMark, NormalizeToHiragana }
 
     fun hasLookupWhere(text: String, fallback: KanaFallback, match: (IntArray) -> Boolean): Boolean {
@@ -257,18 +217,15 @@ class JitenLexicon private constructor(
 
     fun anyNonNameWithPos(ids: IntArray, pos: PartOfSpeech) = ids.any { !isNameOnly(it) && hasPos(it, pos) }
 
-    /** uk or kanji-less words; kanji-backed non-uk words (遺影) and name entries (ヒューン) reject. */
     fun isKanaAppropriateId(id: Int): Boolean {
         val i = wordIndex(id)
         if (i < 0) return false
         val f = flags[i].toInt()
         if ((f and NAME_ONLY) != 0 || (f and TRUE_NAME) != 0) return false
-        // uk is folded into the priority scores at load: kana = base + 10, kanji = base - 10
         val isUsuallyKana = priorityKana[i] > priorityKanji[i]
         return isUsuallyKana || (f and KANJI_BACKED) == 0
     }
 
-    // --- the MorphologicalAnalyser callbacks (Parser.cs) ---
 
     fun hasLookupForCompound(dictForm: String) = hasLookupWhere(dictForm, KanaFallback.NormalizeToHiragana) { it.isNotEmpty() }
 
@@ -282,11 +239,9 @@ class JitenLexicon private constructor(
     fun hasKanaAppropriateLookup(text: String) =
         hasLookupWhere(text, KanaFallback.ToNormalizedHiragana) { ids -> ids.any(::isKanaAppropriateId) }
 
-    /** Whether a noun+する merge resolves through deconjugation (密着 yes, 大怪我 no). */
     fun hasSuruVerbLookup(text: String) =
         hasLookupWhere(text, KanaFallback.None) { anyNonNameWithPos(it, PartOfSpeech.Verb) }
 
-    /** Pins synthesised tokens (collapsed ごろごろごろ) to an entry without re-segmentation. */
     fun getNonNameCompoundId(text: String): Int? = lookupWithKanaFallback(text) { key ->
         val ids = lookup(key)
         if (ids == null || ids.isEmpty()) return@lookupWithKanaFallback null
@@ -295,7 +250,6 @@ class JitenLexicon private constructor(
         for (id in ids) {
             if (isNameOnly(id)) continue
             val rank = (wordFrequencyRank(id) ?: Int.MAX_VALUE).toLong()
-            // Ties break to the lowest WordId so the pin doesn't depend on lookup order
             if (bestId == null || rank < bestRank || (rank == bestRank && id < bestId)) {
                 bestId = id
                 bestRank = rank
@@ -316,14 +270,12 @@ class JitenLexicon private constructor(
         best
     }
 
-    /** Separates a real conjugating lexeme from a homographic noun a deconjugation lands on (明日/あす). */
     fun hasVerbOrAdjectiveLookup(text: String) = hasLookupWhere(text, KanaFallback.None) {
         anyWithPos(it, PartOfSpeech.Verb) || anyWithPos(it, PartOfSpeech.IAdjective)
     }
 
     fun hasExpressionLookup(text: String) = hasLookupWhere(text, KanaFallback.None) { anyWithPos(it, PartOfSpeech.Expression) }
 
-    /** Any counter sense (度, 発); looser than Parser's HasCounterLookup, as mora re-cuts only need it to exist. */
     fun hasCounterSenseAvailable(text: String) =
         hasLookupWhere(text, KanaFallback.None) { anyWithPos(it, PartOfSpeech.Counter) }
 
@@ -335,23 +287,19 @@ class JitenLexicon private constructor(
         private const val ARCHAIC = 16
         private const val GAIRAIGO = 32
 
-        /** LoadNameOnlyWordIds' SQL list: a word is name-only when every tag is one of these or name-*. */
         private val NAME_ONLY_TAGS = setOf("company", "given", "place", "person", "product", "ship", "surname",
             "unclass", "station", "group", "char", "creat", "dei", "doc", "ev", "fem", "fict", "leg", "masc", "myth",
             "obj", "organization", "oth", "relig", "serv", "work", "unc")
 
-        private const val MAGIC = 0x3158454c4e544a4bL // "KJTNLEX1" little-endian
-        // bump when the layout, hiraRollingHash or FilteredHashSet's FilterBits change: older files are rebuilt
-        private const val FORMAT = 2 // 2: the tsv length and date in the header
-        private const val PARTS = 18 // 17 tables + the tag names
-        private const val TABLE = 32 // magic, format, max key length, source length, source ms; then PARTS x (offset, count)
+        private const val MAGIC = 0x3158454c4e544a4bL
+        private const val FORMAT = 2
+        private const val PARTS = 18
+        private const val TABLE = 32
         private const val HEAD = TABLE + PARTS * 12
 
         private fun align(at: Long) = (at + 7) and 7L.inv()
 
-        /** Maps a file [write] made (throws when it isn't one, or of another [FORMAT]). The file must not change while mapped. */
         fun map(file: File): JitenLexicon = FileChannel.open(file.toPath(), StandardOpenOption.READ).use { ch ->
-            // the header is read, not mapped: a wrong file is never mapped (a live mapping blocks its replacement on Windows)
             val head = ByteBuffer.allocate(TABLE).order(ByteOrder.LITTLE_ENDIAN).also { while (it.hasRemaining() && ch.read(it) > 0) Unit }
             require(ch.size() >= HEAD && head.getLong(0) == MAGIC) { "not a jiten lexicon file" }
             require(head.getInt(8) == FORMAT) { "jiten lexicon file of format ${head.getInt(8)}, not $FORMAT" }
@@ -360,7 +308,6 @@ class JitenLexicon private constructor(
             fun part(n: Int, size: Int): ByteBuffer {
                 val at = all.getLong(TABLE + n * 12); val count = all.getInt(TABLE + n * 12 + 8)
                 require(at + count.toLong() * size <= ch.size()) { "jiten lexicon file is cut short" }
-                // through Buffer: ByteBuffer.position(int) / limit(int) compiled on JDK 9+ don't exist before Android 14
                 val b = all.duplicate()
                 (b as java.nio.Buffer).position(at.toInt()).limit((at + count.toLong() * size).toInt())
                 return b.slice().order(ByteOrder.LITTLE_ENDIAN)
@@ -373,7 +320,6 @@ class JitenLexicon private constructor(
             JitenLexicon(i(0), i(1), s(2), i(3), s(4), s(5), s(6), part(7, 1), i(8), i(9), c(10), tags, i(11), c(12), i(13), i(14), maxLen, l(15) to l(16))
         }
 
-        /** The (length, ms) of the tsv [bin] was written from (0 to 0 = none, or not a lexicon file). */
         private fun sourceOf(bin: File): Pair<Long, Long> = runCatching {
             FileChannel.open(bin.toPath(), StandardOpenOption.READ).use { ch ->
                 val h = ByteBuffer.allocate(TABLE).order(ByteOrder.LITTLE_ENDIAN).also { while (it.hasRemaining() && ch.read(it) > 0) Unit }
@@ -381,23 +327,17 @@ class JitenLexicon private constructor(
             }
         }.getOrDefault(0L to 0L)
 
-        /**
-         * [bin] when it was written from this very [tsv] (same length and date, same [FORMAT]); else reads [tsv] once, writes
-         * [bin] and maps that. A failed write still answers (from the heap); the next call tries again.
-         */
         fun cached(tsv: File, bin: File): JitenLexicon {
-            // temp files of a write the app was killed in (a live writer's is younger than 10 minutes)
             bin.absoluteFile.parentFile?.listFiles { f -> f.name.startsWith(bin.name) && f.name.endsWith(".tmp") && f.lastModified() < System.currentTimeMillis() - 600_000 }
                 ?.forEach { it.delete() }
             val source = tsv.length() to tsv.lastModified()
-            if (bin.isFile && (sourceOf(bin) == source || !tsv.exists())) runCatching { return map(bin) } // no tsv: the bin alone
+            if (bin.isFile && (sourceOf(bin) == source || !tsv.exists())) runCatching { return map(bin) }
             val lex = tsv.inputStream().use { load(it) }
             return runCatching { lex.write(bin, source); map(bin) }.getOrElse { lex }
         }
 
         private fun text(b: CharBuffer, from: Int, to: Int) = String(CharArray(to - from) { b[from + it] })
 
-        /** java.util.Arrays.binarySearch over a buffer, -1 when absent. */
         private fun search(b: IntBuffer, v: Int): Int {
             var lo = 0; var hi = b.limit() - 1
             while (lo <= hi) {
@@ -408,7 +348,6 @@ class JitenLexicon private constructor(
             return -1
         }
 
-        /** Reads jiten-lexicon.tsv.gz (gzip or plain). */
         fun load(input: InputStream): JitenLexicon {
             val buffered = BufferedInputStream(input, 1 shl 16)
             buffered.mark(2)
@@ -418,7 +357,6 @@ class JitenLexicon private constructor(
             return reader.use { Loader().read(it) }
         }
 
-        /** ParserRuntime.ComputePriorityBaseScore. */
         private fun priorityBaseScore(priorities: List<String>, hasName: Boolean): Int {
             var score = 0
             for (p in priorities) {
@@ -490,7 +428,6 @@ class JitenLexicon private constructor(
                 posStart[w + 1] = posTags.size
                 priStart[w + 1] = priTags.size
 
-                // ParserRuntime.BuildWordMetadata
                 var hasUk = false
                 var hasName = false
                 var hasTrueName = false
@@ -539,7 +476,6 @@ class JitenLexicon private constructor(
                     val tab = line.indexOf('\t', 2)
                     keyChars.add(line, 2, tab)
                     maxLen = maxOf(maxLen, tab - 2)
-                    // ParserRuntime.BuildKanjiBackedWordIds: words with a kanji form
                     val kanjiKey = (2 until tab).any { JapaneseTextHelper.isKanji(line[it]) }
                     var start = tab + 1
                     while (start < line.length) {

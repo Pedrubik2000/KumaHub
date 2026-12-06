@@ -8,21 +8,15 @@ import javax.imageio.IIOImage
 import javax.imageio.ImageIO
 import javax.imageio.ImageWriteParam
 
-// A copy of desktop's kumahon.desktop.JvmImageResizer for the core tests (core main must not touch java.awt).
-/**
- * javax.imageio resizer (JVM only: Android has no javax.imageio, give it a Bitmap-based [ImageResizer]).
- * ImageIO reads JPEG, PNG and GIF; a WebP it can't read comes back as the original bytes with size 0.
- */
 object JvmImageResizer : ImageResizer {
     init {
-        System.setProperty("java.awt.headless", "true") // no AWT window on the PC screen, ever
+        System.setProperty("java.awt.headless", "true")
     }
 
     override fun resize(bytes: ByteArray): ResizedImage {
         val img = runCatching { ImageIO.read(ByteArrayInputStream(bytes)) }.getOrNull()
             ?: return ResizedImage(bytes, ImageSizes.detectExtension(bytes), 0, 0)
         val (w, h) = ImageSizes.fit(img.width, img.height)
-        // JPEG has no alpha: paint on white
         val out = BufferedImage(w, h, BufferedImage.TYPE_INT_RGB)
         val g = out.createGraphics()
         try {

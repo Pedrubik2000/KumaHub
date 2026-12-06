@@ -1,14 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Parser.cs lines 1239-2796
-// (ProcessWord: resolving one token to a JMdict word, deconjugation, direct lookups, reading indices)
-//
-// Conventions for this file (see JitenParser.kt): members are `internal fun JitenParser.x(...)`; C#'s
-// `ConcurrentDictionary<int, JmDictWord>? batchWordCache` is `MutableMap<Int, JmDictWord>?`, JmDictCache.GetWordsAsync /
-// GetWordsWithCache is getWordsWithCache(ids, batchWordCache); diagnostics, the DeckWordCache (prefetchedCache) and
-// the semaphore are left out; C# byte reading indices are Int (255 = none). Where C# iterates a Dictionary returned by
-// GetWordsWithCache, this iterates the requested ids in order (C#'s insertion order; the Kotlin map is a HashMap).
 package kumahub.jiten
 
-/** C#'s (bool success, DeckWord? word, int? margin, List<FormCandidate>? candidates) tuple. */
 internal data class ResolveResult(
     val success: Boolean,
     val word: DeckWord?,
@@ -16,7 +7,6 @@ internal data class ResolveResult(
     val candidates: MutableList<FormCandidate>?,
 )
 
-/** CollectVerbAdjectiveCandidates' (deconjugated, candidates, fromReadingChannel) tuple. */
 internal data class VerbAdjectiveCandidates(
     val deconjugated: List<DeconjugationForm>,
     val candidates: MutableList<Pair<DeconjugationForm, List<Int>>>,
@@ -41,13 +31,11 @@ internal fun JitenParser.processWord(
     val isNameLikeSudachiNoun = PosMapper.isNameLikeSudachiNoun(wordInfo.partOfSpeech, wordInfo.partOfSpeechSection1,
         wordInfo.partOfSpeechSection2, wordInfo.partOfSpeechSection3)
 
-    // (C#'s DeckWordCache lookup is left out: no cache here.)
 
     var processedWord: DeckWord? = null
     var resolvedMargin: Int? = null
     var firstPassCandidates: MutableList<FormCandidate>? = null
 
-    // Captured before the escalation chain rewrites the POS; gates POS-relaxed lookups for exclamations.
     wordInfo.isKanaExclamation = (wordInfo.partOfSpeech == PartOfSpeech.Interjection || wordInfo.partOfSpeech == PartOfSpeech.Filler) &&
         JapaneseTextHelper.isAllKana(wordInfo.text)
     wordInfo.isKatakanaNounSurface = (wordInfo.partOfSpeech == PartOfSpeech.Noun || wordInfo.partOfSpeech == PartOfSpeech.CommonNoun) &&
@@ -60,7 +48,6 @@ internal fun JitenParser.processWord(
     do {
         attemptCount++
         try {
-            // A resegmentation pin also carries PreMatchedCandidateWordIds and goes through the full scorer.
             if (wordInfo.preMatchedWordId != null && wordInfo.preMatchedCandidateWordIds == null) {
                 val preMatched = tryResolvePreMatched(wordInfo, batchWordCache)
                 if (preMatched != null) {
@@ -76,7 +63,6 @@ internal fun JitenParser.processWord(
                 wordInfo.partOfSpeechSection1 == PartOfSpeechSection.Adjectival) {
                 val verbResult = deconjugateVerbOrAdjective(wordInfo, deconjugator, batchWordCache)
                 if (!verbResult.success || verbResult.word == null) {
-                    // A noun misparsed as a verb/adjective (お祭り).
                     val nounResult = deconjugateWord(wordInfo, batchWordCache)
                     processedWord = nounResult.word
                     resolvedMargin = nounResult.margin
@@ -130,7 +116,6 @@ internal fun JitenParser.processWord(
         }
     } while (!isProcessed)
 
-    // WordInfo is shared with example sentence extraction and diagnostics.
     wordInfo.text = baseWord
 
     if (processedWord != null) {
@@ -157,8 +142,6 @@ internal fun JitenParser.tryResolvePreMatched(wordInfo: WordInfo, batchWordCache
     val wordCache = getWordsWithCache(listOf(preMatchedWordId), batchWordCache)
     val preMatchedWord = wordCache[preMatchedWordId] ?: return null
 
-    // Surface first: DictionaryForm may be a kanji homograph set only for cache-keying (いける→生ける).
-    // DictionaryForm is the fallback when the surface isn't a form of the word (食べた→食べる).
     val surface = wordInfo.text
     var readingIndex: Int
     val pinnedIndex = wordInfo.preMatchedReadingIndex
@@ -168,8 +151,6 @@ internal fun JitenParser.tryResolvePreMatched(wordInfo: WordInfo, batchWordCache
         readingIndex = getBestReadingIndex(preMatchedWord, surface, wordInfo.reading)
         if (readingIndex == 255 && wordInfo.dictionaryForm.isNotEmpty() && wordInfo.dictionaryForm != surface)
             readingIndex = getBestReadingIndex(preMatchedWord, wordInfo.dictionaryForm, wordInfo.reading)
-        // Mixed-script pins (憎みあう) match no written form: try NormalizedForm (憎み合う), then reading 0, never 255.
-        // Skipped when (WordId, 0) is an excluded misparse, which the filter would silently drop.
         if (readingIndex == 255 && wordInfo.normalizedForm.isNotEmpty() && wordInfo.normalizedForm != surface &&
             wordInfo.normalizedForm != wordInfo.dictionaryForm)
             readingIndex = getBestReadingIndex(preMatchedWord, wordInfo.normalizedForm, wordInfo.reading)
@@ -182,8 +163,6 @@ internal fun JitenParser.tryResolvePreMatched(wordInfo: WordInfo, batchWordCache
         partsOfSpeech = ArrayList(preMatchedWord.cachedPOS), origin = preMatchedWord.origin)
 }
 
-// Retry POS order when Sudachi's POS resolved nothing; its mistags (らしく as noun, 朧気 as name) resolve under another.
-// (pos, directLookupFirst, deconjugateAfter)
 private val PosEscalationLadder = listOf(
     Triple(PartOfSpeech.Verb, false, true),
     Triple(PartOfSpeech.IAdjective, false, true),
@@ -218,7 +197,6 @@ internal fun JitenParser.resolveByPosEscalation(
     return verbResult
 }
 
-// Noun-tagged tokens may be verb stems (抱え: rare noun "armful" or 連用形 of 抱える), so both readings compete.
 internal fun JitenParser.arbitrateNounVsVerbStem(
     wordInfo: WordInfo,
     nounResult: ResolveResult,
@@ -236,7 +214,6 @@ internal fun JitenParser.arbitrateNounVsVerbStem(
 
     val nounWord = nounResult.word
 
-    // Bare ichidan stems have no ending to deconjugate, so look up surface+る directly (抱え → 抱える).
     if (nounWord != null && (!verbFallback.success || verbFallback.word == null || verbFallback.word.wordId == nounWord.wordId)) {
         val surfaceHira = KanaConverter.toHiragana(wordInfo.text, convertLongVowelMark = false)
         val ruText = surfaceHira + "る"
@@ -253,7 +230,6 @@ internal fun JitenParser.arbitrateNounVsVerbStem(
             }
 
             if (bestV1 != null) {
-                // The stem (抱え) isn't one of 抱える's forms, so match the kana form minus る.
                 val stemHira = KanaConverter.toHiragana(wordInfo.text, convertLongVowelMark = false)
                 val stemReadingIndex = bestV1.forms.firstOrNull {
                     it.formType == JmDictFormType.KanaForm &&
@@ -278,7 +254,6 @@ internal fun JitenParser.arbitrateNounVsVerbStem(
         val nounEntry = bothCache[nounWord.wordId]
         val verbEntry = bothCache[verbWord.wordId]
         if (nounEntry != null && verbEntry != null) {
-            // Same word-level scorers as the main scorer so archaic penalties and copula boosts agree.
             fun nounVerbScore(word: JmDictWord, readingIndex: Int): Int {
                 val form = word.forms.firstOrNull { (it.readingIndex and 0xFF) == readingIndex } ?: word.forms.firstOrNull()
                     ?: return 0
@@ -298,7 +273,6 @@ internal fun JitenParser.arbitrateNounVsVerbStem(
                 resolvedMargin = nounResult.margin
             } else if (!nounReadingMatch && verbReadingMatch) {
                 val nounIsAdji = "adj-i" in nounEntry.partsOfSpeech
-                // A function-word-only verb side can't realize a noun token (バッカ stays 馬鹿, not particle ばかり).
                 val verbIsFunctionWordOnly = verbEntry.cachedPOS.all {
                     it == PartOfSpeech.Particle || it == PartOfSpeech.Conjunction || it == PartOfSpeech.Auxiliary ||
                         it == PartOfSpeech.Unknown
@@ -314,13 +288,10 @@ internal fun JitenParser.arbitrateNounVsVerbStem(
                     resolvedMargin = verbFallback.margin
                 }
             } else if (nounReadingMatch && verbReadingMatch && !verbExactReadingMatch) {
-                // A stem-only verb (でき → 出来) needs a margin, larger over a confident noun (うえ → 上, not 飢える).
                 val stemThreshold = if (ScoringPolicy.isHighConfidence(nounResult.margin)) 30 else 15
                 var nounEvidence = nounVerbScore(nounEntry, nounWord.readingIndex)
                 val verbEvidence = nounVerbScore(verbEntry, verbWord.readingIndex)
-                // A standalone suru-noun is complete (真似+できない); its verb homograph 真似る needs more evidence.
                 if ("vs" in nounEntry.partsOfSpeech) nounEvidence += 40
-                // Sudachi's own-entry noun (備え) holds when nf <= 20; rarer nouns (抱え, nf23) yield to the verb.
                 if (wordInfo.dictionaryForm == wordInfo.text) {
                     val nounNf = (nounEntry.priorities ?: emptyList()).firstOrNull { it.startsWith("nf") }
                     val nfRank = if (nounNf != null && nounNf.length > 2) nounNf.substring(2).toIntOrNull() else null
@@ -357,7 +328,6 @@ internal fun JitenParser.arbitrateNounVsVerbStem(
     return ProcessedWord(processedWord, resolvedMargin, candidates)
 }
 
-// Reading-key collisions the surface can't support: イエイ → 遺影, ひゅーん → 庇陰, てりゃあ → テリア.
 internal fun JitenParser.isKanaCollisionResolution(processedWord: DeckWord, wordInfo: WordInfo, baseWord: String): Boolean {
     fun directHas(key: String) = lexicon.lookup(key)?.contains(processedWord.wordId) == true
 
@@ -375,10 +345,8 @@ internal fun JitenParser.isKanaCollisionResolution(processedWord: DeckWord, word
     return false
 }
 
-// One mutation per attempt, in priority order; null when none applies.
 internal fun JitenParser.nextSurfaceMutation(wordInfo: WordInfo, baseWord: String): String? {
     val text = wordInfo.text
-    // A trailing small vowel is stretching in hiragana (なんちゃってぇ) but identity in katakana (ソフィ, not ソフ).
     if (text.length > 2) {
         val last = text[text.length - 1]
         if (last in "っーぁぃぅぇぉ" || (last in "ァィゥェォ" && !JapaneseTextHelper.isAllKatakana(text)) ||
@@ -388,7 +356,6 @@ internal fun JitenParser.nextSurfaceMutation(wordInfo: WordInfo, baseWord: Strin
 
     if (text.startsWith('お') || text.startsWith('御')) return text.substring(1)
 
-    // Before the blanket strips, which eat geminates: drop only echoing small vowels (たぁっぷり), not ふぁ or katakana ソフィ.
     if (!JapaneseTextHelper.isAllKatakana(text)) {
         val echoStripped = tryRemoveEchoedSmallVowels(text)
         if (echoStripped != null) return echoStripped
@@ -403,14 +370,12 @@ internal fun JitenParser.nextSurfaceMutation(wordInfo: WordInfo, baseWord: Strin
             .replace("ぅ", "").replace("ぇ", "").replace("ぉ", "").replace("っ", "").replace("ッ", "")
     }
 
-    // Sudachi fuses adv-to words with と (凛と, 毅然と); JMDict has only the base form.
     if (wordInfo.partOfSpeech == PartOfSpeech.Adverb && text.length > 1 && text[text.length - 1] == 'と')
         return text.substring(0, text.length - 1)
 
     return null
 }
 
-// A junk collision via emphatic sokuon (ばっかな → 幕下) retries without it; kana-appropriate hits (ばっか = ばかり) stay.
 internal fun JitenParser.tryGeminationCollapseRetry(
     wordInfo: WordInfo,
     processedWord: DeckWord,
@@ -437,7 +402,6 @@ internal fun JitenParser.tryGeminationCollapseRetry(
     return null
 }
 
-// Mirrors DeconjugateVerbOrAdjective's form fallback; when it can resolve, the reading channel must stay out.
 internal fun JitenParser.dictOrNormalizedFormHasLookup(wordInfo: WordInfo): Boolean {
     if (wordInfo.dictionaryForm.isNotEmpty()) {
         val dictHiragana = KanaConverter.toHiragana(wordInfo.dictionaryForm.replace("ゎ", "わ").replace("ヮ", "わ"),
@@ -453,7 +417,6 @@ internal fun JitenParser.dictOrNormalizedFormHasLookup(wordInfo: WordInfo): Bool
     return false
 }
 
-// Okurigana rewritten into extra kanji is another lexeme (屈し ≠ 屈指); 敲き → 叩く and チックショー → 畜生 are fine.
 @Suppress("UnusedReceiverParameter")
 internal fun JitenParser.normalizedFormIntroducesKanji(text: String, normalizedForm: String): Boolean {
     val surfaceKanji = text.count(JapaneseTextHelper::isKanji)
@@ -481,13 +444,11 @@ internal fun JitenParser.deconjugateWord(
     if (constrainedIds != null && constrainedIds.size > 0) {
         candidates = ArrayList(constrainedIds)
     } else {
-        // Kana surfaces reaching a word only via long-vowel rewrites need a kana-appropriate word (イエーイ ≠ 遺影).
         val normalizedTierGate: ((Int) -> Boolean)? = if (JapaneseTextHelper.isAllKana(text)) lexicon::isKanaAppropriateId else null
 
         var collected = LookupCandidateCollector.collectIds(lexicon, text, includeKanaNormalized = true,
             includeLongVowelStripped = true, normalizedTierGate = normalizedTierGate)
 
-        // NormalizedForm catches variants: チックショー → チクショー (畜生).
         if (wordInfo.normalizedForm.isNotEmpty() && wordInfo.normalizedForm != text &&
             !normalizedFormIntroducesKanji(text, wordInfo.normalizedForm)) {
             val normalizedCollected = LookupCandidateCollector.collectIds(lexicon, wordInfo.normalizedForm,
@@ -495,7 +456,6 @@ internal fun JitenParser.deconjugateWord(
             if (normalizedCollected.size > 0) collected = appendDistinct(collected, normalizedCollected)
         }
 
-        // Emphatic-sokuon kana (バッカ = 馬鹿) also tries the de-sokuon key; priority-less kanji collisions (麦価) then drop.
         if (text.length >= 3 && JapaneseTextHelper.isAllKana(text)) {
             val desokuon = removeInternalSokuon(text)
             if (desokuon != text && desokuon.length >= 2) {
@@ -530,11 +490,9 @@ internal fun JitenParser.deconjugateWord(
 
     if (wordCache.isEmpty()) return FailedResolve
 
-    // A katakana hit bars words with no katakana form (カモン ≠ 家紋, フル ≠ 降る); 懐炉/カイロ still competes.
     if (wordInfo.preMatchedCandidateWordIds.isNullOrEmpty() && KanaScoringHelpers.isPureKatakanaToken(text)) {
         val directKatakanaIds = lexicon.lookup(text)
         if (directKatakanaIds != null) {
-            // Script is evidence for content words only: katakana function words are colloquial spelling (部屋ン中 = 部屋の中).
             val isFunctionWordToken = wordInfo.partOfSpeech == PartOfSpeech.Particle || wordInfo.partOfSpeech == PartOfSpeech.Auxiliary
 
             val hasUsableDirectCandidate = !isFunctionWordToken && directKatakanaIds.any { id ->
@@ -566,10 +524,8 @@ internal fun JitenParser.deconjugateWord(
         val hasNonNamePos = posList.any(::nonNamePos)
         if (hasNonNamePos) hasAnyNonNameCandidate = true
 
-        // Entries with both name and non-name tags count as non-name.
         val isPureNameEntry = !hasNonNamePos && PartOfSpeech.Name in posList
 
-        // Stripped surfaces allow the interjection fallback (よー, こーら).
         val compatible = PosMapper.isJmDictCompatibleWithSudachi(word.cachedPOS, wordInfo.partOfSpeech,
             allowInterjectionFallback = isStripped, allowNounExpressionFallback = isKanaSurfaceToken && isNameLikeSudachiNoun)
 
@@ -598,11 +554,9 @@ internal fun JitenParser.deconjugateWord(
         candidatePool = nameCandidates
         isNameContext = true
     } else if (hasAnyNonNameCandidate) {
-        // POS-relaxed fallback admits any non-name entry, except kana exclamations into kanji words (イエイ → 遺影).
         val requireKanaAppropriate = wordInfo.isKanaExclamation
         for (id in candidates) {
             val word = wordCache[id] ?: continue
-            // Exact-surface forms are real spellings, not collisions (あなた → 貴方, ファルマ → name).
             if (requireKanaAppropriate && !lexicon.isKanaAppropriateId(id) && word.forms.none { it.text == text }) continue
             if (word.cachedPOS.any(::nonNamePos)) compatibleNonNameMatches.add(word)
         }
@@ -615,7 +569,6 @@ internal fun JitenParser.deconjugateWord(
         for (id in candidates) {
             val word = wordCache[id] ?: continue
 
-            // Hiragana reaching a name only via the katakana fold is onomatopoeia (ひゅーん ≠ ヒューン).
             if (surfaceIsHiragana && word.cachedPOS.none(::nonNamePos) && word.forms.none { it.text == text }) continue
 
             lastResortCandidates.add(word)
@@ -629,7 +582,6 @@ internal fun JitenParser.deconjugateWord(
         }
     }
 
-    // Surviving Suffix POS means attached to a noun: pure suffixes (め=奴, ら, ども) beat noun/suffix hybrids like 目.
     if (wordInfo.partOfSpeech == PartOfSpeech.Suffix && !isNameContext) {
         val pureSuffixes = candidatePool.filterTo(ArrayList()) { w ->
             (w.cachedPOSMask and (PosMask.bit(PartOfSpeech.Suffix) or PosMask.bit(PartOfSpeech.NounSuffix))) != 0 &&
@@ -643,7 +595,6 @@ internal fun JitenParser.deconjugateWord(
         val forms = FormCandidateFactory.enumerateCandidateForms(word, textInHiragana, allowLooseLvmMatch = true, surface = text)
         allFormCandidates.addAll(forms)
 
-        // Gemination fallback words match only via the de-sokuon text (バッカ → バカ → 馬鹿).
         if (desokuonText != null) {
             val desokuonHira = KanaConverter.toHiragana(desokuonText, convertLongVowelMark = false)
             if (desokuonHira != textInHiragana)
@@ -666,7 +617,6 @@ internal fun JitenParser.deconjugateWord(
         isSudachiPossibleDependant = wordInfo.hasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant),
         isSudachiNameGuess = isNameLikeSudachiNoun && !wordInfo.isPersonNameContext)
 
-    // Resegmented tokens break scorer ties with the frequency-best candidate chosen at resegmentation.
     val preferredId = wordInfo.preMatchedWordId
     if (margin == 0 && wordInfo.preMatchedCandidateWordIds != null && preferredId != null) {
         val preferred = allFormCandidates.filter { it.word.wordId == preferredId }.maxByOrNull { it.totalScore }
@@ -685,7 +635,6 @@ internal fun JitenParser.deconjugateVerbOrAdjective(
     deconjugator: Deconjugator,
     batchWordCache: MutableMap<Int, JmDictWord>? = null,
 ): ResolveResult {
-    // Before WanaKana, which can't convert full-width digits.
     val textWithoutBar = wordInfo.text.trimEnd('ー')
     if (isAllDigits(textWithoutBar) || (textWithoutBar.length == 1 && textWithoutBar.isAsciiOrFullWidthLetter()))
         return FailedResolve
@@ -743,13 +692,11 @@ internal fun JitenParser.collectVerbAdjectiveCandidates(
 ): VerbAdjectiveCandidates {
     val deconjugated = deconjugator.deconjugate(normalizedText).toList()
 
-    // Deconjugating a katakana noun into a kanji word fabricates vocabulary (ハガナ → 剥ぐ); ヤバイ → やばい stays.
     val katakanaNounSurface = wordInfo.isKatakanaNounSurface
 
     val candidates = ArrayList<Pair<DeconjugationForm, List<Int>>>()
     for (form in deconjugated) {
         val lookup = lexicon.lookup(form.text) ?: continue
-        // A suru-noun stem (tagged n: アクシュシヨウ → あくしゅ+しよう) is the noun itself, not fabricated.
         if (katakanaNounSurface && form.process.isNotEmpty() && "n" !in form.tags) {
             val kanaIds = lookup.filter(lexicon::isKanaAppropriateId)
             if (kanaIds.isEmpty()) continue
@@ -760,8 +707,6 @@ internal fun JitenParser.collectVerbAdjectiveCandidates(
         candidates.add(form to lookup.asList())
     }
 
-    // Kana-for-kanji spellings (帰りつけた) deconjugate to non-keys, so deconjugate the reading when nothing else can.
-    // Excludes single kanji and digit tokens, whose readings hit homophones (髀 → 蒲桃, ３万 → 散漫).
     var fromReadingChannel = false
     if (candidates.isEmpty() && wordInfo.text.length >= 2 && wordInfo.text.any(JapaneseTextHelper::isKanji) &&
         !wordInfo.text.any { it.isDigit() || it in '０'..'９' } && wordInfo.reading.isNotEmpty() &&
@@ -779,7 +724,6 @@ internal fun JitenParser.collectVerbAdjectiveCandidates(
     return VerbAdjectiveCandidates(deconjugated, candidates, fromReadingChannel)
 }
 
-/** Reorders [candidates] in place, as C# does; returns (allCandidateIds, directSurfaceIds). */
 internal fun JitenParser.prioritiseAndCollectCandidateIds(
     wordInfo: WordInfo,
     candidates: MutableList<Pair<DeconjugationForm, List<Int>>>,
@@ -810,7 +754,6 @@ internal fun JitenParser.prioritiseAndCollectCandidateIds(
             for (id in dictFormLookupIds) if (seenIds.add(id)) allCandidateIds.add(id)
         }
 
-        // 多き: DictionaryForm 多し, NormalizedForm 多い.
         if ((dictFormLookupIds == null || dictFormLookupIds.isEmpty()) && wordInfo.normalizedForm.isNotEmpty() &&
             !normalizedFormIntroducesKanji(wordInfo.text, wordInfo.normalizedForm)) {
             val normalizedHiragana = KanaConverter.toHiragana(wordInfo.normalizedForm, convertLongVowelMark = false)
@@ -821,14 +764,12 @@ internal fun JitenParser.prioritiseAndCollectCandidateIds(
         }
     }
 
-    // Exact-surface entries (adverb 悪しからず, not deconjugated 悪しい); keep the full set, matches were POS-filtered.
     val directSurfaceIds = LookupCandidateCollector.collectIds(lexicon, wordInfo.text, includeKanaNormalized = false)
     for (id in directSurfaceIds) if (seenIds.add(id)) allCandidateIds.add(id)
 
     return allCandidateIds to directSurfaceIds
 }
 
-/** Narrows [candidates] in place for the reading channel, as C# does; returns (matches, filteredSuruNounIds). */
 internal fun JitenParser.filterAndMatchCandidates(
     wordInfo: WordInfo,
     deconjugated: List<DeconjugationForm>,
@@ -839,7 +780,6 @@ internal fun JitenParser.filterAndMatchCandidates(
     baseDictionaryWord: String,
     batchWordCache: MutableMap<Int, JmDictWord>?,
 ): Pair<MutableList<Pair<JmDictWord, DeconjugationForm>>, MutableSet<Int>?> {
-    // Reading-derived candidates must share a kanji with the token (帰りつけた/帰り着く), or any homophone wins.
     if (fromReadingChannel) {
         val surfaceKanji = wordInfo.text.filter(JapaneseTextHelper::isKanji).toCharArray()
         for (ci in candidates.size - 1 downTo 0) {
@@ -853,7 +793,6 @@ internal fun JitenParser.filterAndMatchCandidates(
     val matchResults = DeconjugationMatcher.filterMatches(candidates, wordCache, wordInfo.partOfSpeech)
     val matches = matchResults.mapTo(ArrayList()) { it.word to it.form }
 
-    // When DictionaryForm differs (いかん → いく), drop vs-only identity matches so 移管 can't beat 行かん/行く.
     var filteredSuruNounIds: MutableSet<Int>? = null
     if (matches.size > 1 && normalizedText != baseDictionaryWord && baseDictionaryWord.isNotEmpty()) {
         val hasDictFormMatch = matches.any { it.second.text == baseDictionaryWord && it.second.process.isNotEmpty() }
@@ -879,7 +818,6 @@ internal fun JitenParser.filterAndMatchCandidates(
             tryFallbackLookup(wordInfo.normalizedForm, wordInfo, deconjugated, matches, batchWordCache, baseDictionaryWord)
         }
 
-        // POS-relaxed fallback: any non-name entry, still validating deconjugation tags.
         if (matches.isEmpty()) {
             for (m in DeconjugationMatcher.filterMatches(candidates, wordCache, wordInfo.partOfSpeech, strictPosCheck = false))
                 matches.add(m.word to m.form)
@@ -899,17 +837,13 @@ internal fun JitenParser.enumerateMatchAndSurfaceCandidates(
     normalizedText: String,
     baseDictionaryWord: String,
 ): MutableList<FormCandidate> {
-    // Each match's deconjForm.Text is the targetHiragana for phonetic gating.
     val allFormCandidates = ArrayList<FormCandidate>()
     for ((word, form) in matches) {
         allFormCandidates.addAll(FormCandidateFactory.enumerateCandidateForms(word, form.text, allowLooseLvmMatch = true,
             deconjForm = form, surface = wordInfo.text))
     }
 
-    // Words already in matches are skipped (a duplicate fakes margin=0); POS-incompatible ones are marked for penalty.
     val matchedWordIds = matches.mapTo(HashSet()) { it.first.wordId }
-    // A merged inflection whose deconjugation confirms DictionaryForm (いない → 居る) drops POS-incompatible 以内.
-    // Merged tokens only: single-token ambiguity (いい as adj vs verb いう) still competes.
     val hasMergeConfirmedDeconj = wordInfo.isMergedInflection &&
         matches.any { it.second.text == baseDictionaryWord && it.second.process.isNotEmpty() }
     val pastFormProcess = matches.firstOrNull { "past" in it.second.process }?.second?.process
@@ -933,7 +867,6 @@ internal fun JitenParser.enumerateMatchAndSurfaceCandidates(
     return allFormCandidates
 }
 
-/** Returns (bestPair, margin). */
 @Suppress("UnusedReceiverParameter")
 internal fun JitenParser.applyConjugationChainOverrides(
     bestPair: FormCandidate?,
@@ -943,7 +876,6 @@ internal fun JitenParser.applyConjugationChainOverrides(
 ): Pair<FormCandidate?, Int?> {
     var best = bestPair
     var m = margin
-    // 行けよ is almost always 行く's imperative, rarely potential 行ける's.
     if (best != null && wordInfo.isImperative && wordInfo.normalizedForm.isNotEmpty() &&
         wordInfo.normalizedForm != wordInfo.dictionaryForm) {
         val normalizedHira = KanaConverter.toHiragana(wordInfo.normalizedForm, convertLongVowelMark = false)
@@ -960,8 +892,6 @@ internal fun JitenParser.applyConjugationChainOverrides(
         }
     }
 
-    // Sudachi's ん was negative ぬ, but the shorter slurred-る chain wins (認められん as non-negative), so swap chains.
-    // margin stays: the word is unchanged, and lowering it would trigger a resegmentation re-cut.
     if (best != null && wordInfo.isSlurredNegative && best.deconjForm?.process?.any { "negative" in it } != true) {
         val bestId = best.word.wordId
         val negativeChain = allFormCandidates.filter {
@@ -980,7 +910,6 @@ internal fun JitenParser.isIchidanOnlyVerb(partsOfSpeech: List<String>): Boolean
     partsOfSpeech.any { it == "v1" || it == "v1-s" } &&
         partsOfSpeech.none { isGodanClassTag(it) || it.startsWith("v2") || it.startsWith("vs") || it == "vk" || it == "vz" }
 
-/** Appends to [matches]. */
 internal fun JitenParser.tryFallbackLookup(
     formText: String,
     wordInfo: WordInfo,
@@ -1001,16 +930,13 @@ internal fun JitenParser.tryFallbackLookup(
                     (d.text.startsWith(formHiragana) || (extraProcessPrefix != null && d.text.startsWith(extraProcessPrefix)))
             }
             .minByOrNull { it.text.length }?.process?.filter { it.isNotEmpty() } ?: emptyList()
-        // Imperatives are left out: godan 食べれ/起きれ is also ichidan ら抜き, and the deconjugator only reads the godan side.
         val verbClassTags = deconjugated
             .filter { d -> d.process.isNotEmpty() && d.text == formHiragana && "imperative" !in d.process }
             .mapNotNull { d -> PosMapper.getValidatableDeconjTags(d.tags.asList()).lastOrNull() }
             .filter { it[0] == 'v' }
-        // Truncated godan forms read as ichidan (揺 of 揺られる, 帰ろ) and stretched vowels as volitional (やめろー), so neither is godan evidence.
         val godanEvidence = verbClassTags.isNotEmpty() && verbClassTags.all { isGodanClassTag(it) } && 'ー' !in wordInfo.text
         for (id in lookupIds.distinct()) {
             val word = wordCache[id] ?: continue
-            // Godan evidence rules out an ichidan-only entry: 癒り is 治る, not ichidan 癒る (いる).
             if (godanEvidence && isIchidanOnlyVerb(word.partsOfSpeech)) continue
 
             if (wordInfo.partOfSpeech in word.cachedPOS) {
@@ -1022,7 +948,6 @@ internal fun JitenParser.tryFallbackLookup(
     }
 }
 
-/** Public API, not used by parseText. */
 fun JitenParser.getWordsDirectLookup(words: List<String>): List<DeckWord> {
     val (candidates, formFrequencies) = resolveDirectLookupCandidates(words)
 
@@ -1036,10 +961,6 @@ fun JitenParser.getWordsDirectLookup(words: List<String>): List<DeckWord> {
     return excludeFinalMisparses(matchedWords)
 }
 
-/**
- * Readings may list alternatives split by ; , 、 or /; any dictionary hit adds to surfacesInDictionary. Public API, not
- * used by parseText. Key = (word, reading ?: "").
- */
 fun JitenParser.getWordsDirectLookupByReading(
     pairs: List<Pair<String, String?>>,
     surfacesInDictionary: MutableSet<String>? = null,
@@ -1062,11 +983,6 @@ fun JitenParser.getWordsDirectLookupByReading(
     return result
 }
 
-/**
- * Returns (candidates: surface -> (word, readingIndex) list, formFrequencies). Jiten's WordFormFrequencies table
- * (per-form frequency ranks) isn't in the lexicon: the second map is (wordId, readingIndex) -> FrequencyRank and stays
- * empty, so PickBestDirectLookupMatch keeps list order.
- */
 internal fun JitenParser.resolveDirectLookupCandidates(
     surfaces: Iterable<String>,
 ): Pair<Map<String, List<Pair<JmDictWord, Int>>>, Map<WordForm, Int>> {
@@ -1096,7 +1012,6 @@ internal fun JitenParser.resolveDirectLookupCandidates(
         candidates[word] = matchesWithReading
     }
 
-    // ponytail: no WordFormFrequencies table in the lexicon; add per-form ranks there if direct lookups need them.
     return candidates to emptyMap()
 }
 
@@ -1137,14 +1052,12 @@ internal fun JitenParser.buildDirectLookupWord(word: String, best: Pair<JmDictWo
     DeckWord(wordId = best.first.wordId, readingIndex = best.second and 0xFF, originalText = word,
         sudachiReading = getKatakanaReading(best.first, best.second and 0xFF))
 
-/** WanaKana.ToKatakana(ConvertLongVowelMark = false): the Kotlin toKatakana never rewrites ー, so it matches. */
 @Suppress("UnusedReceiverParameter")
 internal fun JitenParser.getKatakanaReading(word: JmDictWord, readingIndex: Int): String {
     val kanaForm = word.forms.firstOrNull { it.formType == JmDictFormType.KanaForm && it.readingIndex == readingIndex }
     return if (kanaForm != null) WanaKana.toKatakana(kanaForm.text) else ""
 }
 
-/** 255 = no candidate. */
 internal fun JitenParser.getBestReadingIndex(word: JmDictWord, originalText: String, sudachiReading: String? = null): Int {
     if (word.forms.isEmpty()) return 0
 

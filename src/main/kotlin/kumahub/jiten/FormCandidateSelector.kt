@@ -1,7 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Scoring/FormCandidateSelector.cs
 package kumahub.jiten
 
-/** Diagnostics are left out (C#'s optional ParserDiagnostics argument). */
 internal object FormCandidateSelector {
     fun pickBestCandidate(allCandidates: MutableList<FormCandidate>, context: FormScoringContext, archaicPosTypes: Set<String>) =
         pickTopCandidates(allCandidates, context, archaicPosTypes).best
@@ -14,7 +12,6 @@ internal object FormCandidateSelector {
         if (context.isKanaSurface)
             allCandidates.removeAll { KanaScoringHelpers.isKanaSurfaceWithNoMatchingReading(context, it.word, it.form.text) }
 
-        // A katakana surface with a script-exact non-name candidate must not fold to kanji/hiragana-only words (フル, not 降る).
         if (KanaScoringHelpers.isPureKatakanaToken(context.surface) &&
             allCandidates.any { c ->
                 c.form.text == context.surface && c.word.cachedPOS.any { it != PartOfSpeech.Name && it != PartOfSpeech.Unknown }
@@ -26,7 +23,6 @@ internal object FormCandidateSelector {
 
         if (allCandidates.isEmpty()) return CandidateSelectionResult(null, null)
 
-        // Applies the -15 POS-incompatible penalty (noun 1197950 vs adj-na 2653620 when Sudachi says NaAdjective).
         fun effectiveScore(c: FormCandidate) = ScoringPolicy.effectiveScore(c)
 
         var best: FormCandidate? = null
@@ -49,7 +45,6 @@ internal object FormCandidateSelector {
 
         best = refineBest(best, allCandidates, context)
 
-        // POS-incompatible runners-up are skipped (unless all are) so their -15 penalty can't fake a low margin.
         var margin: Int? = null
         if (best != null) {
             var hasLegitimate = false
@@ -73,7 +68,6 @@ internal object FormCandidateSelector {
         return CandidateSelectionResult(best, margin)
     }
 
-    /** Order matters: each pass sees the previous pass's pick, and null keeps it. */
     fun refineBest(best: FormCandidate?, allCandidates: List<FormCandidate>, context: FormScoringContext): FormCandidate? {
         var b = best ?: return null
         b = WordFrequencyPriors.apply(b, allCandidates, context) ?: b
@@ -86,7 +80,6 @@ internal object FormCandidateSelector {
         return b
     }
 
-    /** A kana surface reached via a kanji NormalizedForm (ちょっとぉ → 一寸) gets its primary kana form. */
     fun applyKanaSurfaceKanjiFormRemap(best: FormCandidate, allCandidates: List<FormCandidate>, context: FormScoringContext): FormCandidate? {
         if (!context.isKanaSurface) return null
         if (best.form.formType != JmDictFormType.KanjiForm) return null
@@ -107,7 +100,6 @@ internal object FormCandidateSelector {
         return remapped
     }
 
-    /** Contracted copula じゃ reached via だ (2089020) prefers a direct-surface copula entry (じゃ 2851029). */
     fun applyContractedCopulaExactSurface(best: FormCandidate, allCandidates: List<FormCandidate>, context: FormScoringContext): FormCandidate? {
         if (!context.isKanaSurface) return null
         if (context.surface == best.form.text) return null
@@ -122,7 +114,6 @@ internal object FormCandidateSelector {
         return null
     }
 
-    /** The jiten boost is a kanji word's weight; on its minor kana reading (遂 つい) a frequent kana entry wins. */
     fun applyJitenMinorKanaReadingCap(best: FormCandidate, allCandidates: List<FormCandidate>, context: FormScoringContext): FormCandidate? {
         if (!context.isKanaSurface) return null
         if (!best.deconjForm?.process.isNullOrEmpty() || context.surface != best.form.text) return null
@@ -142,7 +133,6 @@ internal object FormCandidateSelector {
         return null
     }
 
-    /** Sentence-final 来い is the interjection, not 来る's imperative; mixed entries (出来た exp/int) don't qualify. */
     fun applySentenceFinalInterjection(best: FormCandidate, allCandidates: List<FormCandidate>, context: FormScoringContext): FormCandidate? {
         if (!context.isSentenceFinal) return null
         val bestProcess = best.deconjForm?.process
@@ -161,7 +151,6 @@ internal object FormCandidateSelector {
 
     private val PublicFrequencyMarkers = arrayOf("ichi1", "ichi2", "news1", "news2", "spec1", "spec2", "gai1", "gai2")
 
-    /** A past form states a proposition, so an int homograph needs frequency evidence (やった spec1 yes, 来た no). */
     fun isUnattestedInterjectionOverPastForm(word: JmDictWord, deconjProcess: List<String>): Boolean {
         if ("past" !in deconjProcess) return false
         if (word.cachedPOS.any { it != PartOfSpeech.Interjection && it != PartOfSpeech.Unknown }) return false
@@ -170,7 +159,6 @@ internal object FormCandidateSelector {
         return pri == null || pri.none { it in PublicFrequencyMarkers || it.startsWith("nf") }
     }
 
-    /** Rescues an exact-surface archaic word (あらざる) from its -350 only when all else is junk (聞ける stays 聞く). */
     fun applyArchaicExactSurfaceRescue(best: FormCandidate, allCandidates: List<FormCandidate>, context: FormScoringContext): FormCandidate? {
         if (best.word.isFullyArchaic || ScoringPolicy.effectiveScore(best) >= 100 || context.surface.length < 3) return null
 
@@ -182,7 +170,6 @@ internal object FormCandidateSelector {
         return if (archExact != null && archExact.totalScore + 300 > ScoringPolicy.effectiveScore(best)) archExact else null
     }
 
-    /** Candidates must already be scored via FormCandidateScorer.score. */
     fun pickTopCandidatesWithBonus(allCandidates: List<FormCandidate>, bonusFunc: (FormCandidate) -> Int): FormCandidate? {
         if (allCandidates.isEmpty()) return null
 
@@ -204,7 +191,6 @@ internal object FormCandidateSelector {
         return best
     }
 
-    /** An unprioritized pick that won only via Sudachi's +70 reading yields to a prioritized rival (歩兵 ほへい). */
     fun applyKanjiHomographPriorityCap(best: FormCandidate, allCandidates: List<FormCandidate>, context: FormScoringContext): FormCandidate? {
         if (context.isKanaSurface) return null
         if (best.readingMatchScore <= 0) return null
@@ -223,7 +209,6 @@ internal object FormCandidateSelector {
             if (c.readingMatchScore > 0) continue
             if (!c.deconjForm?.process.isNullOrEmpty()) continue
             if (c.isPosIncompatibleDirectSurface && !best.isPosIncompatibleDirectSurface) continue
-            // JMDict priorities often land on the wrong homograph (里 り has ichi1), so ruby priors backing Sudachi veto the flip.
             if (c.rubyPriorsScore < best.rubyPriorsScore) continue
 
             val effective = ScoringPolicy.effectiveScore(c)

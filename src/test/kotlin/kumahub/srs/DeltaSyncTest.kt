@@ -32,9 +32,9 @@ class DeltaSyncTest {
     }
 
     @Test fun currentVersionsLeaveOutWholeAndOldKeyed() {
-        val have = JSONObject(ver as Map<*, *>).put("p:b", 2L) // the client's b is older
+        val have = JSONObject(ver as Map<*, *>).put("p:b", 2L)
         val a = select(since("E1", 2, have))
-        for (w in listOf("known", "personal", "streams", "reviewed")) assertFalse(a.has(w), w) // reviewed too: its version is current
+        for (w in listOf("known", "personal", "streams", "reviewed")) assertFalse(a.has(w), w)
         assertTrue(a.getBoolean("parts_partial"))
         assertEquals(listOf("b"), a.getJSONObject("progress").keys().asSequence().toList())
         assertEquals(0, a.getJSONObject("carded").length())
@@ -52,7 +52,7 @@ class DeltaSyncTest {
         val cache = JSONObject("""{"hub":"h","epoch":"E1","parts":{"w:known":5,"p:a":3,"p:b":2},"progress":{"a":{"x":1},"b":{"x":0}},"carded":{},"known":{"k":1}}""")
         val answer = JSONObject("""{"parts_partial":true,"partial":true,"progress":{"b":{"x":2}},"carded":{},"parts":{"w:known":5,"p:a":3,"p:b":9},"seq":{"epoch":"E1","top":3},"reviewed":["w"]}""")
         val kept = DeltaSync.absorb(answer, cache, "h")!!
-        assertEquals(2, answer.getJSONObject("progress").length()) // a came from the cache
+        assertEquals(2, answer.getJSONObject("progress").length())
         assertEquals(2, answer.getJSONObject("progress").getJSONObject("b").getInt("x"))
         assertEquals(1, answer.getJSONObject("known").getInt("k"))
         assertEquals(9, kept.getJSONObject("parts").getInt("p:b")); assertTrue(kept.has("reviewed"))
@@ -61,7 +61,7 @@ class DeltaSyncTest {
     @Test fun wholePartTheCacheLacksIsNotClaimed() {
         val cache = JSONObject("""{"epoch":"E1","parts":{"w:known":5,"w:reviewed":8,"p:a":3},"known":{}}""")
         val parts = DeltaSync.claim("E1", 4, cache).getJSONObject("parts")
-        assertEquals(setOf("w:known", "p:a"), parts.keys().asSequence().toSet()) // reviewed is not cached: not claimed, so the hub sends it
+        assertEquals(setOf("w:known", "p:a"), parts.keys().asSequence().toSet())
         assertEquals(4L, DeltaSync.claim("E1", 4, cache).getLong("seq"))
     }
 
@@ -74,18 +74,18 @@ class DeltaSyncTest {
     }
 
     @Test fun absorbIsNullWithoutAnEpochOrWhenNothingIsNew() {
-        assertNull(DeltaSync.absorb(JSONObject("""{"parts":{"w:known":5}}"""), null, "h")) // no seq / epoch
+        assertNull(DeltaSync.absorb(JSONObject("""{"parts":{"w:known":5}}"""), null, "h"))
         val cache = JSONObject("""{"hub":"h","epoch":"E1","parts":{"w:known":5},"known":{}}""")
-        assertNull(DeltaSync.absorb(JSONObject("""{"partial":true,"seq":{"epoch":"E1","top":3},"parts":{"w:known":5}}"""), cache, "h")) // same epoch + parts
-        assertNotNull(DeltaSync.absorb(JSONObject("""{"seq":{"epoch":"E1","top":3},"parts":{"w:known":6}}"""), cache, "h")) // a version moved
+        assertNull(DeltaSync.absorb(JSONObject("""{"partial":true,"seq":{"epoch":"E1","top":3},"parts":{"w:known":5}}"""), cache, "h"))
+        assertNotNull(DeltaSync.absorb(JSONObject("""{"seq":{"epoch":"E1","top":3},"parts":{"w:known":6}}"""), cache, "h"))
     }
 
     @Test fun anAnswerWithoutPartialNeitherFillsNorKeepsReviewed() {
         val cache = JSONObject("""{"hub":"h","epoch":"E1","parts":{"w:reviewed":8,"p:a":3},"progress":{"a":{"x":1}},"carded":{},"reviewed":["old"]}""")
         val answer = JSONObject("""{"parts_partial":true,"progress":{},"seq":{"epoch":"E1","top":3},"parts":{"w:reviewed":9,"p:a":3}}""")
         val kept = DeltaSync.absorb(answer, cache, "h")!!
-        assertFalse(answer.has("reviewed")) // not filled in from the cache
-        assertFalse(kept.has("reviewed")) // not kept either
+        assertFalse(answer.has("reviewed"))
+        assertFalse(kept.has("reviewed"))
     }
 }
 

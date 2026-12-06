@@ -12,7 +12,6 @@ import java.io.File
 import java.net.InetAddress
 import java.net.InetSocketAddress
 
-/** [PeerSync.sync] against a fake kumapie hub on 127.0.0.1 (a real HTTP exchange, signed answers): known.ja, carded and the Jiten delta. */
 class PeerSyncHubTest {
     @TempDir lateinit var dir: File
     private val open = mutableListOf<SqlDb>()
@@ -21,7 +20,6 @@ class PeerSyncHubTest {
 
     private val secret = "s3cret"
 
-    /** kumapie's side of `known.ja` (the newer time wins, whole) and the answer it signs. [stale] answers once with an old list and takes nothing; [during] runs while a request is open. */
     private inner class Hub(var time: Long, var words: Set<String>) {
         var carded: JSONObject? = null
         var stale = false
@@ -77,7 +75,7 @@ class PeerSyncHubTest {
         card("魔法", "まほう"); card("猫", "ねこ")
         val p = peer(hub)
         val before = System.currentTimeMillis()
-        syncs(p, 2) // the second sends what the first took from the hub
+        syncs(p, 2)
         val sent = hub.sentCarded!!
         assertEquals(listOf("kumahon tab"), sent.keys().asSequence().toList())
         val mine = sent.getJSONObject("kumahon tab")
@@ -95,11 +93,11 @@ class PeerSyncHubTest {
         val hub = Hub(10, setOf("k")); val p = peer(hub)
         syncs(p)
         store.replaceJiten(imp("a"), 1, emptyList())
-        syncs(p) // applied: {k, a} pending
+        syncs(p)
         hub.stale = true
-        syncs(p) // an older list comes back: our pending list and its delta stay
+        syncs(p)
         assertTrue(store.pendingShared() != null)
-        hub.time = System.currentTimeMillis() + 10_000_000; hub.words = setOf("k", "z") // another device's newer list, without a
+        hub.time = System.currentTimeMillis() + 10_000_000; hub.words = setOf("k", "z")
         syncs(p, 2)
         assertEquals(setOf("k", "z", "a"), hub.words)
     }
@@ -108,8 +106,8 @@ class PeerSyncHubTest {
         val hub = Hub(10, setOf("k")); val p = peer(hub)
         syncs(p)
         store.replaceJiten(imp("a"), 1, emptyList())
-        syncs(p) // {k, a} pending, not yet taken
-        hub.time = System.currentTimeMillis() + 10_000_000; hub.words = setOf("k", "a") // another device added a itself first
+        syncs(p)
+        hub.time = System.currentTimeMillis() + 10_000_000; hub.words = setOf("k", "a")
         syncs(p)
         store.replaceJiten(imp(), 0, emptyList())
         syncs(p, 3)
@@ -120,12 +118,12 @@ class PeerSyncHubTest {
         val hub = Hub(10, setOf("k")); val p = peer(hub)
         syncs(p)
         store.replaceJiten(imp("a"), 1, emptyList())
-        syncs(p) // {k, a} pending
-        hub.during = { store.replaceJiten(imp(), 0, emptyList()) } // the user clears the import while the request with {k, a} is open
         syncs(p)
-        assertEquals(setOf("k", "a"), hub.words) // the hub took the sent list
+        hub.during = { store.replaceJiten(imp(), 0, emptyList()) }
+        syncs(p)
+        assertEquals(setOf("k", "a"), hub.words)
         syncs(p, 2)
-        assertEquals(setOf("k"), hub.words) // then the removal of a followed
+        assertEquals(setOf("k"), hub.words)
         syncs(p)
         assertEquals(setOf("k"), hub.words)
         assertEquals(null, store.pendingShared())

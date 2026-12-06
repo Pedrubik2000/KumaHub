@@ -8,7 +8,6 @@ import java.sql.ResultSet
 import java.sql.SQLException
 import java.sql.Types
 
-/** [SqlDb] over a JDBC SQLite connection (org.xerial sqlite-jdbc on the classpath of the app or test that opens it). One connection, one thread at a time. */
 class JdbcSqlDb(file: File) : SqlDb {
     private val con: Connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").also { c -> c.createStatement().use { it.execute("PRAGMA busy_timeout = 5000") } }
     private var depth = 0

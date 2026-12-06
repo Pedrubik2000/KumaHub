@@ -9,44 +9,27 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.TreeMap
 
-/**
- * The merged state of a kumapie sync hub, kept in one JSON file (kumapie's `DeviceFile.plan` rules, spec C:\dojo\work\kumahon\hub-spec.md):
- * events = union by id; progress = a part per device, the strictly newer one wins and is kept verbatim; known = the strictly newer time
- * per language; carded = the newer `made` per device; personal = the larger `time` per (lang, text); alone_* streams as kumapie
- * (incl. its seen marks, `alone_marks`, applied to `alone_seen`).
- * Paired peers (device -> secret) live in the same file. The hub keeps no cards, media or backups (the spec allows it).
- * It keeps the last `fsrs` per language a peer sent (no time in it: the last received, not the newest) (answered back, as a kumapie hub answers its own) and each peer's `model` and
- * `media` (answered as `devices`).
- * [hubName] is the answer's `device`: stable, and never the name of a kumapie device. [person] is the hub's person (kumapie: its owner).
- * [titleOf] maps a place key's rest (`alone_pos_<x>`) to its title, as kumapie's `Addons.titleOf`; the default is the rest as is.
- */
 class HubStore(
     private val file: File,
     val hubName: String,
     private val titleOf: (String) -> String = { it },
     val person: String = "me",
-    /** The hub's app ("kumahon", "kumapie", "hoshi"), answered as `app` (/pair and /sync); null = not sent (an old hub: clients send no cards). */
     val app: String? = null,
-    private val log: (String) -> Unit = {}, // last: kumahon passes it as a trailing lambda
+    private val log: (String) -> Unit = {},
 ) {
     companion object {
         const val FORMAT = "kumapie-device-1"
         private const val LAST = "alone_last_"
         private const val SAVED = "alone_saved"
         private const val SEEN = "alone_seen"
-        private const val DONE = "alone_off_clean" // kumapie's per-device flag: never taken from a peer
-        private const val MARKS = "alone_marks" // kumapie's SeenMarks: {episode: [1|0, at]}, the newer mark per episode wins
+        private const val DONE = "alone_off_clean"
+        private const val MARKS = "alone_marks"
     }
 
-    private val peers = java.util.concurrent.ConcurrentHashMap<String, String>() // read without the merge lock (the UI asks)
-    // A re-paired device's new secret, kept beside the old one until it signs a first /sync (pairing fix 3): a client that went back
-    // to its old secret (it cancelled) still syncs.
+    private val peers = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val pending = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val events = TreeMap<Long, JSONObject>()
-    // Event ids in the order this hub got them: an event's place here (1-based) is its arrival number, which a client's `since`
-    // counts in. Revlog ids come from many devices, so "newer id" could miss a late event from a third device; arrival can't.
     private val arrival = ArrayList<Long>()
-    // A new one whenever the store starts empty or unreadable: a client's `since` from another epoch is ignored (it gets everything).
     private var epoch = newEpoch()
     private var progress = JSONObject()
     private var known = JSONObject()
@@ -55,8 +38,6 @@ class HubStore(
     private var fsrs = JSONObject()
     private var devices = JSONObject()
     private val personal = LinkedHashMap<Pair<String, String>, JSONObject>()
-    // A version per progress part ("p:<device>") and carded entry ("c:<device>"), raised when that part changes: a client sending
-    // the versions it holds (since.parts, same epoch) gets only the newer parts.
     private val partVer = HashMap<String, Long>()
     private var verTop = 0L
 
@@ -80,32 +61,27 @@ class HubStore(
             for (k in carded.keys()) if ("${DeltaSync.CARDED}:$k" !in partVer) partVer["${DeltaSync.CARDED}:$k"] = ++verTop
             val known = HashSet<Long>()
             o.optJSONArray("arrival")?.let { a -> for (i in 0 until a.length()) a.getLong(i).takeIf { it in events && known.add(it) }?.let { arrival += it } }
-            events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } } // a store from before arrival: by id order
+            events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } }
         } catch (e: Exception) {
-            // never overwrite what we could not read: set it aside, start empty
             peers.clear(); pending.clear(); events.clear(); personal.clear(); arrival.clear(); partVer.clear(); verTop = 0; epoch = newEpoch()
             progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
             val bad = File(file.absoluteFile.parentFile, file.name + ".bad-" + System.currentTimeMillis())
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
             log("hub: ${file.name} unreadable ($e); ${if (moved) "kept as ${bad.name}" else "COULD NOT be moved aside"}, starting empty")
         }
-        for (w in DeltaSync.WHOLE) if (DeltaSync.wholeTag(w) !in partVer) partVer[DeltaSync.wholeTag(w)] = ++verTop // also for a new or reset store
+        for (w in DeltaSync.WHOLE) if (DeltaSync.wholeTag(w) !in partVer) partVer[DeltaSync.wholeTag(w)] = ++verTop
     }
 
-    /** The device's standing secret (null = not paired). */
     fun secretOf(device: String?): String? = device?.let { peers[it] }?.ifEmpty { null }
 
-    /** Every secret the device may sign with: a new one waiting for its first /sync, then the standing one. */
     fun secretsOf(device: String?): List<String> =
         if (device == null) emptyList() else listOfNotNull(pending[device]?.ifEmpty { null }, secretOf(device)).distinct()
 
-    /** Pairs [device] with [secret]. Already paired with another secret: the old one stays valid until the new one signs a /sync ([confirm]). */
     @Synchronized fun addPeer(device: String, secret: String) {
         if (secretOf(device).let { it == null || it == secret }) { peers[device] = secret; pending.remove(device) } else pending[device] = secret
         save()
     }
 
-    /** [secret] just signed a /sync for [device]: if it was the waiting new one, it replaces the old. */
     @Synchronized fun confirm(device: String, secret: String) {
         if (pending[device] != secret) return
         peers[device] = secret; pending.remove(device); save()
@@ -113,16 +89,11 @@ class HubStore(
 
     @Synchronized fun eventCount(): Int = events.size
 
-    /**
-     * Merges one `/sync` request and answers with the whole merged state (the full event union). Throws on a bad file (the server
-     * answers 422 with the message); nothing changes then, because every part is merged into copies and swapped in at the end.
-     */
     @Synchronized fun merge(req: JSONObject, since: JSONObject? = req.optJSONObject("since")): JSONObject {
         require(req.optString("format") == FORMAT) { "Not a kumapie export file" }
         val from = req.getString("device")
         require(req.optString("person", person) == person) { "This file is ${req.optString("person")}'s and this hub is $person's: not merged." }
 
-        // Each part below is merged into a copy and says itself what changed: the version tags to bump (empty = unchanged; they are bumped in one loop further down).
         val progressTags = LinkedHashSet<String>(); val cardedTags = LinkedHashSet<String>(); val knownTags = LinkedHashSet<String>()
         val streamsTags = LinkedHashSet<String>(); val personalTags = LinkedHashSet<String>()
         val newProgress = copy(progress)
@@ -144,8 +115,6 @@ class HubStore(
         }
         val newCarded = copy(carded)
         req.optJSONObject("carded")?.let { t ->
-            // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file). The hub's own name is NOT skipped (unlike kumapie: this hub keeps no local copy of its device's data).
-            // every payload stamps its carded entry with made = now: only a change of the other keys is a change (a new version, a file write)
             for (d in t.keys()) {
                 val c = t.getJSONObject(d); val old = newCarded.optJSONObject(d)
                 if (c.optLong("made") > (old?.optLong("made", -1) ?: -1L)) { newCarded.put(d, c); if (bare(c) != bare(old)) cardedTags += "${DeltaSync.CARDED}:$d" }
@@ -157,28 +126,25 @@ class HubStore(
                 val e = a.getJSONObject(i)
                 val key = e.getString("lang") to e.getString("text")
                 val old = newPersonal[key]
-                // same time and same content = not a change (every kumapie payload re-sends its whole list)
                 if (e.optLong("time") >= (old?.optLong("time") ?: Long.MIN_VALUE) && e.toString() != old?.toString()) { newPersonal[key] = e; personalTags += DeltaSync.wholeTag("personal") }
             }
         }
         val newStreams = streams(streams, req.optJSONObject("streams") ?: JSONObject()).also { if (it.second) streamsTags += DeltaSync.wholeTag("streams") }.first
-        val newEvents = ArrayList<JSONObject>() // only the ones this hub doesn't have: an event never changes once made
+        val newEvents = ArrayList<JSONObject>()
         req.optJSONArray("events")?.let { a ->
             for (i in 0 until a.length()) {
                 val e = a.getJSONObject(i)
-                // the four fields kumapie reads must exist: a half event is a 422, never stored
                 val ev = JSONObject().put("id", e.getLong("id")).put("key", e.getString("key")).put("time", e.getLong("time"))
                     .put("ease", e.getInt("ease")).put("device", e.optString("device"))
                 if (!events.containsKey(ev.getLong("id"))) newEvents.add(ev)
             }
         }
-        // FSRS parameters per language: the LAST a peer sent, not the newest (kumapie's fsrs has no time; a kumapie device carries the PC-fitted ones).
         val newFsrs = copy(fsrs); var fsrsChanged = false
         req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.takeIf { it.toString() != newFsrs.optJSONObject(l)?.toString() }?.let { newFsrs.put(l, it); fsrsChanged = true } }
         val newDevices = copy(devices); var devicesChanged = false
-        if (listOf("model", "media", "app", "caps", "label").any(req::has)) { // per device: what it is and what it understands (protocol 1, 5)
+        if (listOf("model", "media", "app", "caps", "label").any(req::has)) {
             val d = JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("app", req.opt("app")).put("caps", req.opt("caps")).put("label", req.opt("label")).put("made", req.optLong("made"))
-            devicesChanged = bare(d) != bare(devices.optJSONObject(from)) // a device's `made` alone is not a reason to write the file
+            devicesChanged = bare(d) != bare(devices.optJSONObject(from))
             newDevices.put(from, d)
         }
         val added = newEvents.distinctBy { it.getLong("id") }.size
@@ -187,21 +153,13 @@ class HubStore(
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) { arrival += e.getLong("id"); reviewedCache = null }
-        // a new version only when the set of reviewed keys changed: a rating of a card already reviewed leaves it (and clients keep theirs)
         if (added > 0) reviewedNow().let { now -> if (now.toString() != reviewedLast?.toString()) { partVer[DeltaSync.wholeTag(DeltaSync.REVIEWED)] = ++verTop; reviewedLast = now }; reviewedCache = now }
-        // a store that couldn't be written may come back shorter: a new epoch, so no client trusts a seq from this one
         if (changed) try { save() } catch (e: Exception) { epoch = newEpoch(); throw e }
         return answer(added, since)
     }
 
-    /**
-     * [since] = the client's `{"epoch", "seq"}` from its last answer: same epoch = only the events that arrived after its seq, marked
-     * `partial`, plus `reviewed` (every key with a standing rating, what KnownWords would replay from the full list). Anything else
-     * (an old client, another hub, a reset store) = every event, as before. Every answer carries `seq` for the next time.
-     */
     private fun answer(added: Int, since: JSONObject?) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
         .apply {
-            // which parts and events go (DeltaSync.select): only what the client's since lacks
             DeltaSync.select(this, since, epoch, partVer, arrival.size,
                 part = { when (it) { "known" -> known; "personal" -> JSONArray(personal.values.toList()); "streams" -> streams; else -> reviewed() } },
                 keyed = { if (it == "progress") progress else carded },
@@ -223,7 +181,6 @@ class HubStore(
         Files.move(tmp.toPath(), file.absoluteFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
-    // ---- kumapie's rules, ported (DeviceFile.kt streams / unmark / newer / age, SeenMarks) ----
 
     private fun streams(mine: JSONObject, theirs: JSONObject): Pair<JSONObject, Boolean> {
         val out = copy(mine); var dirty = false
@@ -256,7 +213,6 @@ class HubStore(
         return out to (unmark(mine, theirs, out) || dirty)
     }
 
-    /** kumapie's `unmark`: "not watched" travels too. The newer mark per episode wins and is applied to the merged [SEEN] set. */
     private fun unmark(mine: JSONObject, theirs: JSONObject, out: JSONObject): Boolean {
         var dirty = false
         val had = marks(mine.optString(MARKS))
@@ -275,9 +231,8 @@ class HubStore(
 
     private fun newEpoch() = java.util.UUID.randomUUID().toString()
 
-    /** Keys with a standing rating after undos (ease 0 takes back the one before), as Srs.replay sees them: never null there. */
-    private var reviewedCache: JSONArray? = null // rebuilt only when an event arrives
-    private var reviewedLast: JSONArray? = null // the list w:reviewed's version stands for (this process; null = bump on the first change)
+    private var reviewedCache: JSONArray? = null
+    private var reviewedLast: JSONArray? = null
 
     private fun reviewed(): JSONArray = reviewedCache ?: reviewedNow().also { reviewedCache = it }
 
@@ -290,12 +245,10 @@ class HubStore(
         return JSONArray(standing.filterValues { it > 0 }.keys.sorted())
     }
 
-    /** A shallow copy: the values are shared, so the rules must only put() into it, never change a value in place. */
     private fun copy(o: JSONObject) = JSONObject().also { n -> for (k in o.keys()) n.put(k, o.get(k)) }
 
     private fun bare(o: JSONObject?) = o?.let { JSONObject(it.toString()).apply { remove("made") }.toString() }
 
-    /** SeenMarks.read: {episode: [1|0, at]}; unreadable = none. */
     private fun marks(text: String): Map<String, Pair<Boolean, Long>> = runCatching {
         JSONObject(text.ifEmpty { "{}" }).let { o -> o.keys().asSequence().mapNotNull { id -> o.optJSONArray(id)?.let { id to Pair(it.optInt(0) == 1, it.optLong(1)) } }.toMap() }
     }.getOrDefault(emptyMap())
@@ -308,14 +261,13 @@ class HubStore(
 
     private fun age(p: JSONObject): Pair<Long, Double> {
         var t = 0L
-        // every stamp in ms (kumapie's are seconds, read/books ms): mixed units would let any ms stamp beat a newer seconds one
         fun each(name: String, time: (Any) -> Long) { p.optJSONObject(name)?.let { o -> for (k in o.keys()) t = maxOf(t, runCatching { SyncProtocol.toMs(time(o.get(k))) }.getOrDefault(0)) } }
         each("pos") { (it as JSONArray).optLong(1) }
         each("marked") { (it as JSONArray).optLong(1) }
         each("ranges") { (it as JSONArray).optLong(0) }
         each("done") { (it as Number).toLong() }
         each("unwatched") { (it as Number).toLong() }
-        each("read") { (it as JSONObject).optLong("at") } // a reading-only change makes the part newer too (protocol change 3)
+        each("read") { (it as JSONObject).optLong("at") }
         each("books") { (it as JSONObject).optLong("at") }
         val watch = p.optJSONObject("watch")?.let { o -> o.keys().asSequence().sumOf { o.optDouble(it, 0.0) } } ?: 0.0
         return t to watch

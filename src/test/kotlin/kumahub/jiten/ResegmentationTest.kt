@@ -1,8 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Tests/ResegmentationTests.cs
-//
-// C# builds lookups / frequencyRanks / wordMeta dictionaries; here they are one tiny in-memory JitenLexicon. A word with
-// a frequency rank needs a W line, so it also has (empty-POS) meta where C# had none: that only adds noun-like POS
-// bonuses, which none of these cases depend on.
 package kumahub.jiten
 
 import org.junit.Assert.assertEquals
@@ -13,7 +8,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ResegmentationTest {
-    // ─── BuildEdges ───
 
     @Test fun buildEdgesReturnsLongestMatchFirst() {
         val lex = lex("大学" to 1, "大" to 2, "学" to 3)
@@ -28,7 +22,6 @@ class ResegmentationTest {
         assertEquals(1, edges.count { 99 in it.wordIds })
     }
 
-    // ─── FindBestPath ───
 
     @Test fun findBestPathGreedySucceedsTwoSegments() {
         val path = ResegmentationScorer.findBestPath("大学生", lex("大学" to 1, "生" to 2))
@@ -37,8 +30,6 @@ class ResegmentationTest {
         assertEquals(listOf(2, 1), path.segments.map { it.length })
     }
 
-    // C#'s case (あい/あ/いう over あいう) fails at 44b48a4 too: BuildEdges now drops single-kana edges like あ, so this
-    // uses kanji: greedy 東京 dead-ends at 都, 東 + 京都 covers the span.
     @Test fun findBestPathGreedyDeadEndDpFindsPath() {
         val path = ResegmentationScorer.findBestPath("東京都", lex("東京" to 1, "東" to 2, "京都" to 3))
         assertNotNull(path)
@@ -68,7 +59,6 @@ class ResegmentationTest {
         assertTrue((System.nanoTime() - t) / 1_000_000 < 500)
     }
 
-    // ─── UncertaintyDetector ───
 
     @Test fun uncertaintyDetectorSkipsParticlesAndVerbs() {
         val sentence = sentence("から" to PartOfSpeech.Particle, "食べる" to PartOfSpeech.Verb, "とても" to PartOfSpeech.Auxiliary)
@@ -82,7 +72,6 @@ class ResegmentationTest {
         assertTrue(UncertaintyDetector.findSpans(sentence, lex("大学生" to 42)).isEmpty())
     }
 
-    // ─── ResegmentationEngine ───
 
     @Test fun replacesTokenWithHighFrequencyPath() {
         val s = single("あいうえ")
@@ -155,7 +144,6 @@ class ResegmentationTest {
     }
 
     @Test fun atMinAcceptScoreAcceptsPath() {
-        // -15*2 + 5 (rank 25000) + 0 + 10 (length 3) + 50 = 35 >= 25 (C#'s comment forgets the length bonus)
         val s = single("あいうえお")
         ResegmentationEngine.tryImproveUncertainSpans(listOf(s), lex("あいう" to 1, "えお" to 2, ranks = mapOf(1 to 25000)))
         assertEquals(2, s.words.size)
@@ -167,7 +155,6 @@ class ResegmentationTest {
         assertEquals(listOf("あい", "うえ", "が"), texts(s))
     }
 
-    // ─── ScorePath ───
 
     @Test fun scorePathHighFrequencyTwoSegmentsScoresHigh() {
         val path = path(Triple(0, 2, listOf(1)), Triple(2, 2, listOf(2)))
@@ -184,7 +171,6 @@ class ResegmentationTest {
         assertTrue(ResegmentationScorer.scorePath(path, lex()) < 0)
     }
 
-    // ─── TryResegmentLowConfidenceTokens ───
 
     private fun lowConfidence(text: String, lex: JitenLexicon, margin: Int?, setup: WordInfo.() -> Unit = {}): Pair<Boolean, SentenceInfo> {
         val s = single(text).apply { words[0].word.setup() }
@@ -228,7 +214,6 @@ class ResegmentationTest {
         assertFalse(lowConfidence("あいうえ", highFreq, null).first)
     }
 
-    // ─── ScorePosTransitions ───
 
     @Test fun scorePosTransitionsNounLikeLastBeforeParticleGetsBonus() {
         val path = path(Triple(0, 2, listOf(1)), Triple(2, 2, listOf(2)))
@@ -264,7 +249,6 @@ class ResegmentationTest {
         assertEquals(20, ResegmentationScorer.scorePosTransitions(path, pos, null, PartOfSpeech.Particle, freq))
     }
 
-    // ─── DotNetSort ───
 
     @Test fun dotNetSortSortsLikeAComparator() {
         val rnd = java.util.Random(7)
@@ -275,11 +259,9 @@ class ResegmentationTest {
         }
     }
 
-    // ─── Helpers ───
 
-    /** Lookup keys to word ids, plus frequency ranks and JMdict POS tags; every id with a rank or POS gets a W line. */
     private fun lex(vararg keys: Pair<String, Int>, ranks: Map<Int, Int> = emptyMap(), pos: Map<Int, String> = emptyMap()): JitenLexicon {
-        val words = (ranks.keys + pos.keys).toSortedSet().ifEmpty { sortedSetOf(Int.MAX_VALUE) } // the loader needs one word
+        val words = (ranks.keys + pos.keys).toSortedSet().ifEmpty { sortedSetOf(Int.MAX_VALUE) }
         val lookups = keys.groupBy({ it.first }, { it.second }).toSortedMap()
         val tsv = buildString {
             append("#words ${words.size} keys ${lookups.size}\n")

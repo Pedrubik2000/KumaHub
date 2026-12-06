@@ -6,16 +6,13 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** One answer of AniList's GraphQL endpoint. */
 class AniListResponse(val status: Int, val retryAfter: String?, val body: String)
 
-/** Posts a GraphQL body to AniList; tests pass a fake. */
 fun interface AniListTransport {
     @Throws(IOException::class)
     fun post(body: String): AniListResponse
 }
 
-/** graphql.anilist.co over HttpURLConnection. AniList answers 403 to a request without a User-Agent. */
 class HttpAniListTransport(private val url: String = "https://graphql.anilist.co") : AniListTransport {
 
     override fun post(body: String): AniListResponse {
@@ -39,18 +36,11 @@ class HttpAniListTransport(private val url: String = "https://graphql.anilist.co
     }
 }
 
-/** AniList refused for good (or the answer was not what we asked). */
 open class AniListException(message: String) : IOException(message)
 
-/** Still 429 after every retry. */
 class AniListRateLimited(val attempts: Int, val lastWaitMs: Long) :
     AniListException("AniList rate limited after $attempts attempts (last wait ${lastWaitMs}ms)")
 
-/**
- * AniList for the character dictionary: the characters of a media (Bee's `anilist_client.rs`, MIT, see NOTICE.md),
- * and finding the media of a work title and its franchise (kumapie-server's `characters.py`, `resolve` and `franchise`).
- * Blocking: call it off the main thread. [sleep] is injected so tests don't wait.
- */
 class AniListCharacters(
     private val transport: AniListTransport = HttpAniListTransport(),
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
@@ -59,7 +49,6 @@ class AniListCharacters(
     companion object {
         private const val RETRY_JITTER_MS = 500L
 
-        /** Bee's "generation" profile: wait 5 s, 15 s, 45 s, 135 s, then 300 s, or what Retry-After says if that is longer (at most 300 s). */
         private val BACKOFF_MS = longArrayOf(5_000, 15_000, 45_000, 135_000, 300_000, 300_000)
         private const val BACKOFF_CAP_MS = 300_000L
         const val CHARACTERS_PER_PAGE = 25
@@ -68,7 +57,6 @@ class AniListCharacters(
         private const val SEARCH = "query(\$s:String,\$t:MediaType){Page(perPage:10){media(search:\$s,type:\$t){id type title{native romaji}}}}"
         private const val REL = "query(\$id:Int){Media(id:\$id){relations{edges{relationType node{id type}}}}}"
 
-        /** Bee's CHARACTERS_QUERY, field for field. */
         const val CHARACTERS_QUERY = """
     query (${'$'}id: Int!, ${'$'}type: MediaType, ${'$'}page: Int, ${'$'}perPage: Int) {
         Media(id: ${'$'}id, type: ${'$'}type) {
@@ -129,7 +117,6 @@ class AniListCharacters(
             return (0 until a.length()).mapNotNull { i -> (a.opt(i) as? String)?.takeIf { it.isNotEmpty() } }
         }
 
-        /** One characters edge (role + voice actor + node) as a [Character]; null when it has no node or name. */
         internal fun parseCharacterEdge(edge: JSONObject): Character? {
             val node = edge.optJSONObject("node") ?: return null
             val name = node.optJSONObject("name") ?: return null
@@ -168,15 +155,12 @@ class AniListCharacters(
             )
         }
 
-        /** The media title the dictionary says "From:": native, else romaji, else english. */
         internal fun mediaTitle(title: JSONObject?): String =
             listOf("native", "romaji", "english").firstNotNullOfOrNull { k -> str(title, k)?.takeIf { it.isNotEmpty() } } ?: ""
 
-        /** The Python side's `_norm`: titles compared without spaces and punctuation, lower case. */
         internal fun norm(s: String?): String = (s ?: "").replace(Regex("[\\s　・〜~!！?？:：\\-]"), "").lowercase()
     }
 
-    /** POSTs one query with the retry policy and returns its "data" object. */
     private fun request(query: String, variables: JSONObject): JSONObject {
         val body = JSONObject().put("query", query).put("variables", variables).toString()
         var lastWait = 0L
@@ -203,7 +187,6 @@ class AniListCharacters(
         throw AniListRateLimited(BACKOFF_MS.size + 1, lastWait)
     }
 
-    /** Media matching [text] (a book or manga: type "MANGA"; "ANIME" for anime), best first. */
     fun search(text: String, type: String): List<MediaHit> {
         val data = request(SEARCH, JSONObject().put("s", text).put("t", type))
         val media = data.optJSONObject("Page")?.optJSONArray("media") ?: JSONArray()
@@ -216,11 +199,6 @@ class AniListCharacters(
 
     private fun hitTitle(m: MediaHit) = norm(m.native?.takeIf { it.isNotEmpty() } ?: m.romaji)
 
-    /**
-     * AniList media of a work title ("くま クマ 熊 ベアー17"): the volume number is cut off, the best book/manga match
-     * is found (with [exact] only the titles equal to it: no later season) and every book, manga or anime whose title starts with its title is added (novel + manga + spin-offs +
-     * the anime: AniList puts some characters only on the anime). Empty when AniList doesn't know the title.
-     */
     fun resolve(work: String, exact: Boolean = false): List<MediaRef> {
         val base = work.trim().replace(Regex("[\\s　]*(第?[0-9０-９]+巻?|vol\\.?\\s*[0-9０-９]+|\\([0-9０-９]+\\))\\s*$", RegexOption.IGNORE_CASE), "")
         for (q in linkedSetOf(base, norm(base), work)) {
@@ -235,12 +213,6 @@ class AniListCharacters(
         return emptyList()
     }
 
-    /**
-     * The seasons before and after (PREQUEL/SEQUEL, followed on) and the source novel/manga: a sequel's AniList entry
-     * lists only a few characters. At most [cap] media (long franchises and AniList's rate limit). Relations are
-     * followed from anime only, as the Python does: a manga's own sequels come from [resolve]'s title match.
-     * [prequelsOnly]: walks PREQUEL backwards from every media (never a SEQUEL: spoilers) and takes the source manga of each.
-     */
     fun franchise(media: List<MediaRef>, cap: Int = 15, prequelsOnly: Boolean = false): List<MediaRef> {
         val seen = media.toMutableList()
         val follow = if (prequelsOnly) setOf("PREQUEL", "ADAPTATION") else setOf("PREQUEL", "SEQUEL", "ADAPTATION")
@@ -250,7 +222,7 @@ class AniListCharacters(
             val edges = try {
                 request(REL, JSONObject().put("id", next.id)).optJSONObject("Media")?.optJSONObject("relations")?.optJSONArray("edges")
             } catch (e: IOException) {
-                break // keep what we have: a partial franchise beats none
+                break
             } ?: break
             for (i in 0 until edges.length()) {
                 val e = edges.optJSONObject(i) ?: continue
@@ -267,7 +239,6 @@ class AniListCharacters(
         return seen.take(cap)
     }
 
-    /** All characters of a media (25 per page, a pause between pages) and the media's title. */
     fun fetchCharacters(media: MediaRef): Pair<String, List<Character>> {
         val out = ArrayList<Character>()
         var title = ""

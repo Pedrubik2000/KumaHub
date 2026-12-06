@@ -1,16 +1,12 @@
 package kumahub.chardict
 
-/** A portrait ready for the zip: [width]/[height] are 0 when the image could not be decoded (the bytes are the original). */
 class ResizedImage(val bytes: ByteArray, val ext: String, val width: Int, val height: Int)
 
-/** Shrinks a downloaded portrait to a JPEG thumbnail. Android passes a Bitmap-based one; the desktop app and the tests have a javax.imageio one (not here: R8, AWT). */
 fun interface ImageResizer {
     fun resize(bytes: ByteArray): ResizedImage
 }
 
-/** Bee's `image_handler.rs` (MIT, see NOTICE.md): the extension from the magic bytes and the thumbnail size. */
 object ImageSizes {
-    /** Portraits fit 160 x 200 (2x for the popup's 100 px height). */
     const val MAX_WIDTH = 160
     const val MAX_HEIGHT = 200
 
@@ -27,10 +23,8 @@ object ImageSizes {
         return "jpg"
     }
 
-    /** The zip name of a character's image. */
     fun fileName(charId: String, ext: String) = "c$charId.$ext"
 
-    /** Size that fits [w] x [h] in the thumbnail box, never enlarging. */
     fun fit(w: Int, h: Int): Pair<Int, Int> {
         if (w <= MAX_WIDTH && h <= MAX_HEIGHT) return w to h
         val scale = minOf(MAX_WIDTH.toDouble() / w, MAX_HEIGHT.toDouble() / h)

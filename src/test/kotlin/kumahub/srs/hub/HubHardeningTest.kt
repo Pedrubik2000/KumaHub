@@ -16,7 +16,6 @@ import java.io.File
 import java.net.InetAddress
 import java.net.Socket
 
-/** The security fixes: nobody pairs as the hub, request size / time caps, the pending cap, a corrupt file is never overwritten. */
 class HubHardeningTest {
     @TempDir lateinit var dir: File
     private val servers = mutableListOf<HubServer>()
@@ -29,7 +28,6 @@ class HubHardeningTest {
         HubServer(HubStore(File(dir, "hub.json"), "kumahon hub"), 0, InetAddress.getLoopbackAddress(), { d, _ -> synchronized(asked) { asked += d } }, {}, deadlineMs)
             .also { it.start(); servers += it }
 
-    /** Sends [raw] as is and answers the status line's code (0 = closed without a reply). */
     private fun status(h: HubServer, raw: String): Int = Socket("127.0.0.1", h.localPort).use { s ->
         s.soTimeout = 10_000
         s.getOutputStream().write(raw.toByteArray()); s.getOutputStream().flush()
@@ -48,14 +46,14 @@ class HubHardeningTest {
         val h = hub()
         assertEquals(403, pair(h, "kumahon hub"))
         assertTrue(asked.isEmpty()); assertTrue(h.waiting().isEmpty())
-        assertEquals(202, pair(h, "other")) // a real asker still gets through
+        assertEquals(202, pair(h, "other"))
         assertEquals(listOf("other"), asked)
     }
 
     @Test fun theHubsOwnSyncWorksWithoutAnyHttpPairing() {
         val h = hub()
         val secret = "ab".repeat(32)
-        h.store.addPeer("kumahon hub", secret) // what HubHost.start does
+        h.store.addPeer("kumahon hub", secret)
         val store = Srs(JdbcSqlDb(File(dir, "own.db")).also { open += it }, "kumahon hub")
         val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to "kumahon hub", PeerSync.PAIRED to "true", PeerSync.SECRET to secret, PeerSync.HUB to "127.0.0.1:${h.localPort}"))
         val peer = PeerSync(prefs.asPrefs(), { store }, "m")
@@ -68,22 +66,21 @@ class HubHardeningTest {
         assertEquals(431, status(h, "GET /" + "a".repeat(HubServer.MAX_LINE + 10) + " HTTP/1.1\r\n\r\n"))
         assertEquals(431, status(h, "GET /x HTTP/1.1\r\nX-Big: " + "a".repeat(HubServer.MAX_LINE + 10) + "\r\n\r\n"))
         assertEquals(431, status(h, "GET /x HTTP/1.1\r\n" + (0..HubServer.MAX_HEADERS).joinToString("") { "H$it: v\r\n" } + "\r\n"))
-        assertEquals(404, status(h, "GET /x HTTP/1.1\r\n" + (0 until HubServer.MAX_HEADERS).joinToString("") { "H$it: v\r\n" } + "\r\n")) // exactly the cap is fine
+        assertEquals(404, status(h, "GET /x HTTP/1.1\r\n" + (0 until HubServer.MAX_HEADERS).joinToString("") { "H$it: v\r\n" } + "\r\n"))
     }
 
     @Test fun pairBodyDeviceNameAndPendingCaps() {
         val h = hub()
-        assertEquals(413, status(h, "POST /pair HTTP/1.1\r\nContent-Length: ${HubServer.MAX_PAIR_BODY + 1}\r\n\r\n")) // refused before reading the body
+        assertEquals(413, status(h, "POST /pair HTTP/1.1\r\nContent-Length: ${HubServer.MAX_PAIR_BODY + 1}\r\n\r\n"))
         assertEquals(400, pair(h, "d".repeat(HubServer.MAX_DEVICE + 1)))
         assertEquals(202, pair(h, "d".repeat(HubServer.MAX_DEVICE)))
         repeat(HubServer.MAX_ASKING - 1) { assertEquals(202, pair(h, "dev$it")) }
         assertEquals(409, pair(h, "one too many"))
-        assertEquals(202, pair(h, "dev0")) // one already waiting can keep asking
+        assertEquals(202, pair(h, "dev0"))
     }
 
     @Test fun anUnknownDeviceIsRefusedBeforeItsBodyIsRead() {
         val h = hub()
-        // 50 MB declared, none sent: a 403 right away (a read of the body would hang until the timeout)
         assertEquals(403, status(h, "POST /sync HTTP/1.1\r\nX-Device: stranger\r\nContent-Length: 50000000\r\n\r\n"))
     }
 
@@ -93,13 +90,12 @@ class HubHardeningTest {
         Socket("127.0.0.1", h.localPort).use { s ->
             s.soTimeout = 10_000
             val out = s.getOutputStream()
-            // one byte every 150 ms, never finishing the headers
             val closed = try { "POST /sync HTTP/1.1\r\nX-A: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".forEach { out.write(it.code); out.flush(); Thread.sleep(150) }; false } catch (_: Exception) { true }
             val reply = if (closed) -1 else try { s.getInputStream().read() } catch (_: Exception) { -1 }
-            assertEquals(-1, reply) // closed without an answer
+            assertEquals(-1, reply)
         }
         assertTrue((System.nanoTime() - t0) / 1_000_000 < 8_000)
-        assertEquals(404, status(h, "GET /x HTTP/1.1\r\n\r\n")) // and the server still answers the next one
+        assertEquals(404, status(h, "GET /x HTTP/1.1\r\n\r\n"))
     }
 
     @Test fun aClientDrippingAfterARefusalDoesNotHoldTheServer() {
@@ -109,7 +105,6 @@ class HubHardeningTest {
         drip.getOutputStream().write("POST /sync HTTP/1.1\r\nX-Device: stranger\r\nContent-Length: 50000000\r\n\r\n".toByteArray())
         val dripper = Thread { runCatching { while (!drip.isClosed) { drip.getOutputStream().write(1); drip.getOutputStream().flush(); Thread.sleep(300) } } }.also { it.isDaemon = true; it.start() }
         try {
-            // the next client is served after the drain's 2 s at the latest, though the first keeps sending for much longer
             assertEquals(404, status(h, "GET /x HTTP/1.1\r\n\r\n"))
             assertTrue((System.nanoTime() - t0) / 1_000_000 < 4_000, "served after ${(System.nanoTime() - t0) / 1_000_000} ms")
         } finally { drip.close(); dripper.join(2_000) }
@@ -117,7 +112,7 @@ class HubHardeningTest {
 
     @Test fun aCorruptHubFileIsSetAsideNotOverwritten() {
         val f = File(dir, "hub.json")
-        f.writeText("{\"peers\":{\"a\":\"s\"},\"events\":[{\"id\":1,\"key\"") // cut off mid-write
+        f.writeText("{\"peers\":{\"a\":\"s\"},\"events\":[{\"id\":1,\"key\"")
         val log = mutableListOf<String>()
         val s = HubStore(f, "kumahon hub") { log += it }
         assertEquals(0, s.eventCount()); assertEquals(null, s.secretOf("a"))
@@ -125,7 +120,7 @@ class HubHardeningTest {
         val bad = dir.listFiles()!!.single { it.name.startsWith("hub.json.bad-") }
         assertTrue(bad.readText().startsWith("{\"peers\""))
         assertFalse(f.exists())
-        s.addPeer("b", "x") // the next save writes a new file; the corrupt copy stays as it was
+        s.addPeer("b", "x")
         assertTrue(f.exists()); assertTrue(bad.readText().startsWith("{\"peers\""))
     }
 }

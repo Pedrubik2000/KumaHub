@@ -9,11 +9,6 @@ import org.junit.BeforeClass
 import org.junit.Test
 import java.io.File
 
-/**
- * The lexicon from tools/kumapie/jiten_lexicon.py. Runs only when KUMAPIE_JITEN_LEXICON points at jiten-lexicon.tsv.gz
- * (C:\dojo\work\jiten-port\lexicon); prints the load time and the heap it takes.
- *   gradlew :lang:testDebugUnitTest --tests '*JitenLexiconTest*'
- */
 class JitenLexiconTest {
     companion object {
         private var lexicon: JitenLexicon? = null
@@ -53,7 +48,6 @@ class JitenLexiconTest {
     }
 
     @Test fun coffeeKeysAndForms() {
-        // コーヒー (1049180, uk, gai1): katakana key, hiragana keys with and without long-vowel conversion
         for (key in listOf("コーヒー", "こーひー", "こうひい")) assertTrue(key, lex.lookup(key)?.contains(1049180) == true)
         val word = lex.getWord(1049180)!!
         assertEquals(listOf("珈琲", "コーヒー"), word.forms.map { it.text })
@@ -63,26 +57,21 @@ class JitenLexiconTest {
         assertTrue(lex.isKanaAppropriateId(1049180))
         assertTrue(lex.hasKanaAppropriateLookup("コーヒー"))
         assertTrue(lex.hasPrioritizedNonNameLookup("コーヒー"))
-        // uk folds +10 into the kana score, -10 into the kanji score
         assertEquals(lex.priorityScore(1049180, true)!! - 20, lex.priorityScore(1049180, false)!!)
         assertEquals(word.getPriorityScore(true), lex.priorityScore(1049180, true))
     }
 
     @Test fun namesAndFrequency() {
-        // ノア (JMnedict 5060001, Jiten custom priority)
         assertTrue(lex.isNameOnly(5060001))
         assertTrue(lex.isTrueName(5060001))
         assertFalse(lex.isKanaAppropriateId(5060001))
         assertTrue("jiten" in lex.getWord(5060001)!!.priorities!!)
-        // の (particle, 1469800) is rank 1 in Jiten's list
         assertEquals(1, lex.wordFrequencyRank(1469800))
         assertEquals(1, lex.getBestNonNameFrequencyRank("の"))
-        // Jiten's custom words are in
         assertTrue(lex.lookup("でした")?.contains(8000000) == true)
         assertEquals(WordOrigin.Gairaigo, lex.wordMeta(1049180)!!.origin)
     }
 
-    /** Every form's GenerateLookupsForForm keys, computed with the Kotlin WanaKana, exist: Python and Kotlin agree. */
     @Test fun lookupKeysMatchKotlinWanaKana() {
         val ids = (0 until lex.keyCount).asSequence().flatMap { lex.idsAt(it).asSequence() }.toSortedSet()
         var forms = 0

@@ -16,7 +16,6 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 
-/** The hooks kumapie's hub uses on [HubServer]: `gate`, `setup`, `tr`, `merger`, `onChange`, the pairing code with a `pub`, and conflicts. */
 class HubHooksTest {
     @TempDir lateinit var dir: File
     private val servers = mutableListOf<HubServer>()

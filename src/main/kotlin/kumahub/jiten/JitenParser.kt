@@ -1,17 +1,11 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Parser.cs (lines 1-1238: state,
-// initialisation, preprocessing, ParseText, word batches), Jiten.Parser/Data/FilteredHashSet.cs
 package kumahub.jiten
 
-/** C#'s ParsedOccurrence: one resolved token in text order, before per-deck deduplication into DeckWords. */
 data class ParsedOccurrence(val wordId: Int, val readingIndex: Int, val surface: String)
 
-/** C#'s (DeckWord? word, int? margin, List<FormCandidate>? candidates) tuple. */
 internal data class ProcessedWord(val word: DeckWord?, val margin: Int?, val candidates: MutableList<FormCandidate>?)
 
-/** C#'s (WordInfo word, DeckWord? result, int? margin) tuple of the adjacent-scoring passes. */
 internal data class SentencePair(val word: WordInfo, val result: DeckWord?, val margin: Int?)
 
-/** C#'s 7-tuple dedup key (GetDedupKey). */
 internal data class DedupKey(
     val text: String,
     val pos: PartOfSpeech,
@@ -24,7 +18,6 @@ internal data class DedupKey(
 
 internal enum class ProcessWordStatus { Resolved, FilteredOut, Unresolved }
 
-/** C#'s ProcessWordResult; the DeckWordCache fields (CacheKey, CacheWord) are left out with the cache. */
 internal class ProcessWordResult private constructor(
     val status: ProcessWordStatus,
     val word: DeckWord? = null,
@@ -42,7 +35,6 @@ internal class ProcessWordResult private constructor(
 
 internal const val HASH_BASE = 131L
 
-/** Rolling hash with katakana folded to hiragana; C#'s unchecked long arithmetic wraps the same way. */
 internal fun hiraRollingHash(s: String): Long {
     var h = 0L
     for (ch in s) {
@@ -52,12 +44,7 @@ internal fun hiraRollingHash(s: String): Long {
     return h
 }
 
-/**
- * Exact set of 64-bit hashes behind a 4 MB bit filter; most probes miss. C#'s HashSet<long> is a sorted LongArray here
- * (built once, ~8 bytes a key instead of a boxed entry).
- */
 internal class FilteredHashSet(val sorted: java.nio.LongBuffer, val filter: java.nio.LongBuffer) {
-    /** Built from [hashes] (any order); the other constructor takes the two tables as JitenLexicon's file keeps them. */
     constructor(hashes: LongArray) : this(java.nio.LongBuffer.wrap(hashes.copyOf().also { it.sort() }), java.nio.LongBuffer.wrap(LongArray((1 shl FilterBits) / 64))) {
         for (k in 0 until sorted.limit()) {
             val slot = slot(sorted[k])
@@ -79,45 +66,22 @@ internal class FilteredHashSet(val sorted: java.nio.LongBuffer, val filter: java
 
     private companion object {
         const val FilterBits = 25
-        fun slot(hash: Long): Long = (hash * -0x61c8864680b583ebL) ushr (64 - FilterBits) // 0x9E3779B97F4A7C15
+        fun slot(hash: Long): Long = (hash * -0x61c8864680b583ebL) ushr (64 - FilterBits)
     }
 }
 
-/**
- * Jiten's Parser (a C# static class) as an instance: its static state lives here as internal fields, its functions are
- * members here (Parser.cs lines 1-1238) or extension functions in ParserProcessWord.kt, ParserCompounds.kt,
- * ParserExpressions.kt and ParserScoring.kt, by C# line range.
- *
- * Parser.cs's maps are [lexicon]: `_lookups` = lexicon.lookup(key) (C#'s span-keyed `_lookupsAlt` too: pass a
- * substring), `WordMeta` = lexicon.wordMeta/priorityScore/hasPos/primaryPos, `_wordFrequencyRanks` =
- * lexicon.wordFrequencyRank, `_nameOnlyWordIds` = lexicon.isNameOnly, `_expressionWordIds` = lexicon.isExpression,
- * `_kanjiBackedWordIds` = lexicon.isKanjiBacked, `JmDictCache.GetWordsAsync` = [getWordsWithCache] / [getWords].
- * Parser.cs's lookup helpers HasLookupWhere, KanaFallback, LookupWithKanaFallback, AnyWithPos, AnyNonNameWithPos and
- * the ten analyser callbacks (HasLookupForCompound, HasNonNameLookup, HasPrioritizedNonNameLookup,
- * HasKanaAppropriateLookup, HasSuruVerbLookup, GetNonNameCompoundId, GetBestNonNameFrequencyRank,
- * HasVerbOrAdjectiveLookup, HasExpressionLookup, HasCounterSenseAvailable) plus IsKanaAppropriateId are lexicon
- * methods: call them there, don't redefine them.
- *
- * Left out: Postgres/Redis (the DeckWordCache: every word is resolved fresh), async and the 100-slot semaphore (all
- * synchronous), warmup, diagnostics and timings, decks (ParseTextToDeck/ParseTextsToDeck, statistics, example
- * sentences), ParseMorphenes/GetMorphemesBatch. Not thread-safe (one parse at a time, like the analyser).
- */
 class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser) {
     internal val deconjugator: Deconjugator get() = Deconjugator.instance
 
-    // _compoundHashSet, _maxLookupKeyLength, _hashBasePowers (BuildCompoundHashSet)
     internal val compoundHashSet: FilteredHashSet
     internal val maxLookupKeyLength: Int
     internal val hashBasePowers: LongArray
 
-    /** C#'s [ThreadStatic] _compoundScratchSet (CombineCompounds); insertion-ordered, the length sort relies on it. */
     internal val compoundScratchSet = LinkedHashSet<String>()
 
-    /** JmDictCache stand-in: words built from the lexicon once, PriorityOverrides applied at insert. */
     private val jmDictCache = HashMap<Int, JmDictWord>()
 
     init {
-        // EnsureInitializedAsync: Parser.cs gives each MorphologicalAnalyser its lookup callbacks
         analyser.hasCompoundLookup = lexicon::hasLookupForCompound
         analyser.hasNonNameCompoundLookup = lexicon::hasNonNameLookup
         analyser.hasPrioritizedNonNameCompoundLookup = lexicon::hasPrioritizedNonNameLookup
@@ -129,7 +93,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         analyser.hasExpressionLookup = lexicon::hasExpressionLookup
         analyser.hasCounterSenseLookup = lexicon::hasCounterSenseAvailable
 
-        // BuildCompoundHashSet
         compoundHashSet = lexicon.compoundHashSet()
         val maxLen = lexicon.maxLookupKeyLength
         maxLookupKeyLength = maxLen
@@ -138,7 +101,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         for (i in 1..maxLen) hashBasePowers[i] = hashBasePowers[i - 1] * HASH_BASE
     }
 
-    // ------------------------------------------------------------------ preprocessing
 
     internal fun preprocessSentences(sentences: List<SentenceInfo>, protectedSurfaces: Set<String>? = null) {
         fun dbgDump(label: String) {
@@ -199,7 +161,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
                 if (next.text !in PersonHonorifics) continue
                 if (current.text in HonorificExclusions) continue
 
-                // Katakana noun + person honorific is a foreign name, which Sudachi doesn't tag as a proper noun.
                 if (current.partOfSpeech == PartOfSpeech.Noun && WanaKana.isKatakana(current.text)) {
                     current.isPersonNameContext = true
                     continue
@@ -211,7 +172,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         }
     }
 
-    /** C#'s PropagatePersonNameContexts(List<List<SentenceInfo>>) overload (a JVM signature clash otherwise). */
     internal fun propagatePersonNameContextsAll(allTexts: List<List<SentenceInfo>>) {
         val confirmedNames = HashSet<String>()
         for (sentences in allTexts) for (sentence in sentences) for (sw in sentence.words)
@@ -232,12 +192,10 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
 
     internal fun isNameSplitCandidate(w: WordInfo): Boolean =
         (PosMapper.isNounForCompounding(w.partOfSpeech) || w.partOfSpeech == PartOfSpeech.Counter ||
-            // 乃/之 in names (希里乃, 竜之介) come back as the archaic genitive particle
             (w.partOfSpeech == PartOfSpeech.Particle && (w.text == "乃" || w.text == "之"))) &&
             w.text.isNotEmpty() &&
             (w.text.all(JapaneseTextHelper::isKanji) || WanaKana.isKatakana(w.text))
 
-    /** An honorific-confirmed name (七海さん) re-joins its splits (七|海) document-wide; else counters win (二|条). */
     internal fun mergeConfirmedNameSplits(allTexts: List<List<SentenceInfo>>) {
         val confirmed = HashSet<String>()
 
@@ -288,14 +246,11 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         }
     }
 
-    /** Splits Xして only when X completes a noun compound with preceding nouns (物々 + 交換して → 物々交換 + して). */
     internal fun splitSuruInflectionsForNounCompounding(sentences: List<SentenceInfo>) {
         fun getSuruSplitSuffixPrefix(surface: String): String? = when {
-            // Kept small to avoid standalone auxiliary chains; prefix match also covers trailing auxiliaries (交換しておかない).
             surface.startsWith("して") -> "して"
             surface.startsWith("した") -> "した"
             surface.startsWith("し") -> "し"
-            // Passive/causative chains (指名手配されている, 強制させる) recover their compound the same way.
             surface.startsWith("され") -> "され"
             surface.startsWith("させ") -> "させ"
             else -> null
@@ -317,7 +272,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
                 val baseNoun = when {
                     dict.isEmpty() -> null
                     dict.endsWith("する") && dict.length > 2 -> dict.dropLast(2)
-                    // CombineVerbDependantsSuru keeps the noun stem as DictionaryForm (交換してる → 交換).
                     word.hasPartOfSpeechSection(PartOfSpeechSection.PossibleSuru) -> dict
                     else -> null
                 }
@@ -326,7 +280,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
                 val suffixSurface = word.text.substring(baseNoun.length)
                 if (getSuruSplitSuffixPrefix(suffixSurface) == null) { i++; continue }
 
-                // Longest window first: up to 4 preceding nouns + baseNoun.
                 var bestStart = -1
                 for (windowSize in minOf(5, i + 1) downTo 2) {
                     val nounCount = windowSize - 1
@@ -341,7 +294,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
                 }
                 if (bestStart == -1) { i++; continue }
 
-                // Sudachi readings aren't preserved: merged tokens carry only the accumulator reading.
                 val nounWord = word.copy().apply {
                     text = baseNoun
                     partOfSpeech = PartOfSpeech.Noun
@@ -350,7 +302,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
                     reading = KanaConverter.toHiragana(baseNoun, convertLongVowelMark = false)
                 }
                 val suruWord = WordInfo().apply {
-                    // The auxiliary chain (しておかない) stays one token.
                     text = suffixSurface
                     partOfSpeech = PartOfSpeech.Verb
                     dictionaryForm = "する"
@@ -370,19 +321,12 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         sentences.flatMap { it.words }.filter { it.word.partOfSpeech != PartOfSpeech.SupplementarySymbol }
             .mapTo(ArrayList()) { it.word }
 
-    /** Occurrences aren't counted here: ProcessSentencesToDeck recounts them and other callers discard them. */
     internal fun collectUniqueWordInfos(wordInfos: List<WordInfo>): MutableList<WordInfo> {
         val seen = HashSet<DedupKey>()
         return wordInfos.filterTo(ArrayList()) { seen.add(getDedupKey(it)) }
     }
 
-    // ------------------------------------------------------------------ word resolution
 
-    /**
-     * ProcessWordsInBatches, synchronous. [nameEntrySurfaces] stands in for dictionaryEntriesBySurface (the deck's
-     * dictionary entries, used only by ParseTextsToDeck): the surfaces of its Name entries; other entry types never
-     * override.
-     */
     internal fun processWordsInBatches(
         words: List<WordInfo>,
         deconjugator: Deconjugator = this.deconjugator,
@@ -411,7 +355,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
                     }
                 }
 
-                // An all-kanji-numeral surface is a number, never a JMnedict name (二千, 四万); unlike NumeralKanji, 万 counts.
                 val w = result.word
                 if (w != null && surface.length >= 2 && surface.all { it in NumeralKanji || it == '万' || it == '億' || it == '兆' }) {
                     val meta = lexicon.wordMeta(w.wordId)
@@ -435,7 +378,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
 
         val wordCache = getWordsWithCache(candidates.asList(), batchWordCache)
 
-        // Lookups fold hiragana and katakana (ひなた hits ヒナタ-only names), so an exact spelling beats lookup order.
         var fallback: DeckWord? = null
         for (id in candidates) {
             val word = wordCache[id] ?: continue
@@ -453,17 +395,14 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         return fallback
     }
 
-    /** JMdict entries with their forms, served from the parser's cache (C#'s public GetWordsAsync). */
     fun getWords(wordIds: Iterable<Int>): Map<Int, JmDictWord> = getWordsWithCache(wordIds, null)
 
-    /** C#'s ParseText: the words of [text] in order (DeckWord.originalText is the surface). */
     fun parseText(text: String, preserveStopToken: Boolean = false): List<DeckWord> {
         val (cleanText, furiganaHints) = FuriganaHintExtractor.extract(text)
 
         analyser.interactive = true
         val (sentences, cleanedOriginal) = analyser.parseWithCleanedOriginal(cleanText, preserveStopToken = preserveStopToken)
 
-        // ComputeTokenOffsets strips \r\n, so relocate in the same coordinate space.
         val cleanedOriginalFlat = cleanedOriginal.replace("\r", "").replace("\n", "")
         val relocatedHints = if (furiganaHints.isNotEmpty() && cleanedOriginalFlat.isNotEmpty())
             FuriganaHintExtractor.relocateToCleanedOriginal(cleanedOriginalFlat, furiganaHints, cleanText) else null
@@ -512,7 +451,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         return excludeFinalMisparses(corrected)
     }
 
-    /** Line break positions counted in the text with line breaks removed, which is what word offsets index. */
     internal fun flatLineBreakOffsets(text: String): List<Int> {
         val offsets = ArrayList<Int>()
         var flatPos = 0
@@ -526,7 +464,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         return offsets
     }
 
-    /** C#'s GetWordsWithCache; JmDictCache.GetWordsAsync = [lexicon].getWord behind [jmDictCache]. */
     internal fun getWordsWithCache(wordIds: Iterable<Int>, batchCache: MutableMap<Int, JmDictWord>?): Map<Int, JmDictWord> {
         if (batchCache == null) return jmDictCacheGetWords(wordIds)
 
@@ -546,7 +483,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         return result
     }
 
-    /** JmDictCache.GetWordsAsync: the words that exist; PriorityOverrides are applied once at insert. */
     private fun jmDictCacheGetWords(wordIds: Iterable<Int>): Map<Int, JmDictWord> {
         val result = HashMap<Int, JmDictWord>()
         for (id in wordIds) {
@@ -559,7 +495,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         return result
     }
 
-    /** First-seen order; [first] must already be duplicate-free (CollectIds output is). */
     internal fun appendDistinct(first: List<Int>, second: List<Int>): MutableList<Int> {
         val seen = HashSet(first)
         val merged = ArrayList<Int>(first.size + second.size)
@@ -568,16 +503,13 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         return merged
     }
 
-    // ------------------------------------------------------------------ hash pre-filter (C# lines 4293-4318)
 
-    /** Hash fold (c - 0x60) matches ToHiragana here, so a hash miss proves a lookup miss; ヶ/ゎ go slow. */
     internal fun isHashFoldSafeChar(c: Char): Boolean =
         (c in 'ぁ'..'ゔ' && c != 'ゎ') || (c in 'ァ'..'ヴ' && c != 'ヮ') || c == 'ー' || c == '々' ||
-            c in '一'..'鿿' // CJK unified ideographs
+            c in '一'..'鿿'
 
     internal fun isHashFoldSafe(s: String): Boolean = s.all(::isHashFoldSafeChar)
 
-    /** False only when the hash proves no lookup key equals prefix + tail; unsafe chars always pass. */
     internal fun prefixTailMayMatch(prefixSafe: Boolean, prefixLenOk: Boolean, prefixHash: Long, prefixLen: Int, tail: String): Boolean {
         if (!prefixSafe || !isHashFoldSafe(tail)) return true
         return prefixLenOk && tail.length <= maxLookupKeyLength && prefixLen + tail.length <= maxLookupKeyLength &&
@@ -592,16 +524,13 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
         val MultiLongVowelRegex = Regex("ー{2,}")
         val DialogueRegex = Regex("[「『].{0,200}?[」』]", RegexOption.DOT_MATCHES_ALL)
 
-        // Opening quotes/brackets start a fresh utterance; the next content token counts as sentence-initial.
         val OpeningQuoteChars: Set<Char> = hashSetOf('「', '『', '（', '〈', '《', '【', '〔', '｢', '(', '“', '‘', '"', '\'')
 
-        // Removed after repair stages, not in MorphologicalAnalyser: RepairLongVowelMisparses needs them for backward merges.
         val MisparsesRemove: Set<String> = hashSetOf(
             "そ", "る", "ま", "ふ", "ち", "ほ", "す", "じ", "なさ", "い", "ぴ", "ふあ", "ぷ", "ちゅ", "にっ", "じら", "タ", "け", "イ", "イッ", "ほっ", "そっ",
             "ウー", "うー", "ううう", "うう", "ウウウウ", "ウウ", "ううっ", "かー", "ぐわー", "違", "タ", "ッ", "ニヒヒ",
         )
 
-        // Narrower than IsNumeralChar: runs containing 万/億/兆 must still shatter so those survive as standalone words.
         const val NumeralKanji = "一二三四五六七八九十百千〇零"
 
         val ExcludedMisparses: Set<WordForm> = listOf(
@@ -624,7 +553,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
             1154770 to 1, 1401940 to 2, 2264280 to 0, 2264280 to 1, 1323350 to 2, 1950890 to 2,
             1429010 to 1, 2871946 to 0, 2871946 to 1, 2872080 to 0, 2872080 to 1,
             1583240 to 5, 2619520 to 0, 1319210 to 8,
-            // Rare kana forms that surface only as fragments: うほー (禹歩), はむっ (鱧), や (矢), お (尾), ハハッ, だもの (駄物), てし (手四)
             2545990 to 1, 1575020 to 2, 1537760 to 2, 1485770 to 1, 2029740 to 0, 1753980 to 1, 2847163 to 1,
         ).mapTo(HashSet()) { WordForm(it.first, it.second) }
 
@@ -637,51 +565,41 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
             "adj-kari", "adj-ku", "adj-shiku",
         )
 
-        // Sentence-level archaic context markers; ぬ and べき are excluded as too common in modern formal prose.
         val ClassicalMarkerSurfaces: Set<String> = hashSetOf(
-            "けり", "けれ", // classical past/retrospective auxiliary
-            "べし", "べく", // classical necessity/conjecture
-            "ごとし", "ごとく", "ごとき", // classical similarity auxiliary
-            "まほし", "まほしく", // classical desiderative
-            "たまふ", "たまへ", "たまひ", // classical honorific verb (v4h)
-            "汝", "なんじ", // archaic pronoun (literary/fantasy)
+            "けり", "けれ",
+            "べし", "べく",
+            "ごとし", "ごとく", "ごとき",
+            "まほし", "まほしく",
+            "たまふ", "たまへ", "たまひ",
+            "汝", "なんじ",
         )
 
         val PersonHonorifics: Set<String> =
             TransitionRuleSets.HonorificSuffixes + setOf("たん", "先生", "課長", "部長", "姉さん", "兄さん")
 
-        // Curated: most particles over-merge (とは, には); しか only ever heads しかない/しかねぇ.
         val ParticleExpressionOpeners: Set<String> = hashSetOf("しか")
 
-        // Curated, not entry-derived: many X+に pairs are genuine case particles (それに気づいた, 外に出る).
         val LexicalizedAdverbPairs: Set<String> = hashSetOf("フルに", "無性に", "意地でも", "絶対に", "徐々に")
 
-        // 雪の下: the botanical ユキノシタ must not swallow prose 雪+の+下 "under the snow".
         val NounCompoundExclusions: Set<String> = hashSetOf("おつもり", "ものたち", "雪の下")
 
         val ExpressionExclusions: Set<String> = hashSetOf(
             "このように", "そのように", "あのように", "どのように", "のように",
             "この様に", "その様に", "あの様に", "どの様に", "の様に",
             "何だと", "なんだと",
-            // Their JMDict interjection/discourse senses rarely apply.
             "それが", "それは", "これが", "これは", "あれが", "あれは",
-            // The temper idiom is rare; fiction means literal insect-killing (小の虫を殺す).
             "虫を殺す", "むしをころす", "虫を殺し", "むしをころし",
-            // こと is almost always the nominalizer (関与することを好まない).
             "ことを好む", "事を好む", "ことをこのむ",
-            // The idiom is rare; prose means "know that man" (この男を知っているか).
             "男を知る", "男を知って", "男を知った", "男を知ってる", "男を知っている",
             "男を知らない", "男を知り",
         )
 
-        /** Curated: JMDict also lists compositional pairs (のです, それを, 外に) that must stay split. */
         val TwoTokenExpressionWhitelist: Set<String> = hashSetOf(
             "どちらも", "どっちも", "いつでも", "何時でも", "一人で", "ひとりで", "独りで",
             "ものか", "もんか", "たまるか", "堪るか", "それとも", "至るまで", "いたるまで",
             "史上初", "綺麗さっぱり", "きれいさっぱり", "とはいえ", "とは言え", "あいよ", "いいや",
         )
 
-        /** Idioms with elided を; curated because compositional 〜を〜 entries (服を着る) must stay split. */
         val TwoTokenNounVerbIdioms: Map<Pair<String, String>, String> = mapOf(
             ("カマ" to "かける") to "カマをかける",
             ("かま" to "かける") to "かまをかける",
@@ -689,7 +607,6 @@ class JitenParser(val lexicon: JitenLexicon, val analyser: MorphologicalAnalyser
             ("鎌" to "掛ける") to "鎌を掛ける",
         )
 
-        // BuildExpressionExclusionHashes, BuildTwoTokenWhitelistHashes
         val ExpressionExclusionHashes: Set<Long> = ExpressionExclusions.mapTo(HashSet(), ::hiraRollingHash)
         val TwoTokenExpressionWhitelistHashes: Set<Long> = TwoTokenExpressionWhitelist.mapTo(HashSet(), ::hiraRollingHash)
 

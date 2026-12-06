@@ -1,12 +1,9 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Data/WordInfo.cs
 package kumahub.jiten
 
 import com.worksap.nlp.sudachi.Morpheme
 
-/** (WordId, ReadingIndex) of a form; C# byte reading indices are Int here (Kotlin's Byte is signed). */
 data class WordForm(val wordId: Int, val readingIndex: Int)
 
-/** One token. Jiten's byte-span Sudachi-line constructor is replaced by [fromSudachi]. */
 class WordInfo() {
     var text: String = ""
     var startOffset: Int = -1
@@ -26,32 +23,24 @@ class WordInfo() {
     var preMatchedCandidateWordIds: MutableList<Int>? = null
     var isImperative: Boolean = false
 
-    /** Merged ん was Sudachi's negative ぬ (認め+られ+ん); the deconjugator prefers the slurred-る path (してん). */
     var isSlurredNegative: Boolean = false
 
     var wasReclassifiedFromSuffix: Boolean = false
     var isMergedInflection: Boolean = false
     var resolvedWordId: Int? = null
 
-    /** Null for tokens that are not vocabulary; set once the misparse gates ran. */
     var keptForm: WordForm? = null
 
-    /** Sudachi's original interjection tag, kept across POS rewrites; blocks reading matches (イエーイ → 遺影). */
     var isKanaExclamation: Boolean = false
 
-    /** Sudachi's original katakana-noun tag, kept across POS rewrites; blocks kanji deconjugation (ハガナ → 剥ぐ). */
     var isKatakanaNounSurface: Boolean = false
 
-    /** Misparse gates must not overrule it (え|っつった); PreMatchedWordId is also set by compound matches. */
     var pinnedByRewriteRule: Boolean = false
 
-    /** Compounds must not absorb it (ordinal 目); soft pins stay absorbable by attested spans (そうした). */
     var hardPinned: Boolean = false
 
-    /** Extra cost of the cheapest rival lattice path; 99999 = no rival, null = not requested. */
     var sudachiBoundaryMargin: Int? = null
 
-    /** C#'s copy constructor (WordInfo(WordInfo other)); lists are copied. */
     fun copy(): WordInfo {
         val o = this
         return WordInfo().apply {
@@ -89,11 +78,6 @@ class WordInfo() {
         partOfSpeechSection1 == section || partOfSpeechSection2 == section || partOfSpeechSection3 == section
 
     companion object {
-        /**
-         * A Sudachi morpheme as Jiten reads its Sudachi output line: POS from part 0 (Sudachi names first, then JMdict
-         * tags), sections from parts 1-3, katakana reading as Sudachi gives it, imperative from the conjugation form
-         * (part 5). Offsets default to Sudachi's; Jiten recomputes them against the cleaned text (ComputeTokenOffsets).
-         */
         fun fromSudachi(m: Morpheme, startOffset: Int = m.begin(), endOffset: Int = m.end()): WordInfo {
             val pos = m.partOfSpeech()
             return WordInfo().apply {

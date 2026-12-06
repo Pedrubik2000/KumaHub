@@ -14,9 +14,7 @@ import kumahub.chardict.NameParser.splitJapaneseName
 import kumahub.chardict.NameParser.splitJapaneseNameAllCandidates
 import kumahub.chardict.NameParser.splitJapaneseNameWithHints
 
-/** The cases of Bee's `name_parser.rs` tests (MIT, see NOTICE.md), one Kotlin test per Rust test. */
 class NameParserTest {
-    // === name splitting ===
     @Test fun splitWithSpace() {
         val p = splitJapaneseName("須々木 心一")
         assertTrue(p.hasSpace)
@@ -49,7 +47,6 @@ class NameParserTest {
         assertTrue(p.hasSpace); assertEquals("", p.family); assertEquals("", p.given)
     }
 
-    // === mixed (no hints) readings ===
     @Test fun mixedReadingsEmpty() {
         val r = generateMixedNameReadings("", "")
         assertEquals(NameReadings("", "", ""), r)
@@ -96,7 +93,6 @@ class NameParserTest {
         assertEquals("しんいち", r.family); assertEquals("くどう", r.given)
     }
 
-    // === honorific table ===
     @Test fun honorificSuffixesSubstantial() {
         assertTrue(HONORIFIC_SUFFIXES.size > 200, "Expected 200+ honorifics, got ${HONORIFIC_SUFFIXES.size}")
     }
@@ -117,7 +113,6 @@ class NameParserTest {
         for (t in HONORIFIC_SUFFIXES) assertTrue(seen.add(t), "Duplicate honorific triple: $t")
     }
 
-    // === generateNameReadings ===
     @Test fun readingsNoHintsDelegatesToVndbBehavior() {
         val r = generateNameReadings("須々木 心一", "Shinichi Suzuki", null, null)
         assertEquals(Kana.alphabetToKana("shinichi"), r.family); assertEquals(Kana.alphabetToKana("suzuki"), r.given)
@@ -229,7 +224,6 @@ class NameParserTest {
         assertFalse(' ' in r2.full)
     }
 
-    // === splitJapaneseNameWithHints ===
     @Test fun splitHintsNoHintsDelegates() {
         val p = splitJapaneseNameWithHints("須々木 心一", null, null)
         assertTrue(p.hasSpace); assertEquals("須々木", p.family); assertEquals("心一", p.given)
@@ -285,7 +279,6 @@ class NameParserTest {
         assertEquals("小湊", p.family, "Family should be 小湊"); assertEquals("亜耶", p.given, "Given should be 亜耶")
     }
 
-    // === findSplitPoint / findAllSplitPoints ===
     @Test fun findSplitKanjiKanaBoundary() = assertEquals("薙切" to "アリス", findSplitPoint("薙切アリス", "なきり", "ありす"))
     @Test fun findSplitAllKanji() = assertEquals("幸平" to "創真", findSplitPoint("幸平創真", "ゆきひら", "そうま"))
     @Test fun findSplitSingleChar() = assertNull(findSplitPoint("漢", "かん", ""))
@@ -307,7 +300,6 @@ class NameParserTest {
 
     @Test fun findAllSplitsKanjiKanaBoundaryReturnsOne() = assertEquals(listOf("薙切" to "アリス"), findAllSplitPoints("薙切アリス", "なきり", "ありす"))
 
-    // === splitJapaneseNameAllCandidates ===
     @Test fun allCandidatesIshiiMamoru() {
         val c = splitJapaneseNameAllCandidates("石井守", "Mamoru", "Ishii")
         assertEquals(2, c.size)

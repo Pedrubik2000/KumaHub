@@ -1,14 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Parser.cs lines 4944-6011
-// (compound matching across tokens, form-candidate picking, adjacent-word scoring, margin maps)
-//
-// Conventions (see JitenParser.kt): `internal fun JitenParser.x(...)`; C#'s Span<long>/Span<int> are LongArray/IntArray,
-// `_lookupsAlt.TryGetValue(span)` is lexicon.lookup(substring); C#'s (sentenceIndex, wordIndex) keys are Pair<Int, Int>;
-// diagnostics, timing and ParserCounters are left out (the bonus cache keeps only the bonus).
-// BuildUserDictCsv (C# line 5981) isn't ported: it feeds
-// Jiten's per-deck Sudachi user dictionary (no Sudachi Java equivalent, decks only).
 package kumahub.jiten
 
-/** C#'s (int startIndex, string dictionaryForm, int wordId) tuple. */
 internal data class CompoundMatch(val startIndex: Int, val dictionaryForm: String, val wordId: Int)
 
 internal fun JitenParser.tryMatchCompounds(
@@ -55,7 +46,6 @@ internal fun JitenParser.tryMatchCompounds(
     }
 
     var result = window(dictForm)
-    // DictionaryForm may be an unreachable homograph (立って df=立てる → 役に立てる); deconjugation below finds 役に立つ.
     if (result != null && dictForm != verb.text && !deconjBasesAllow(verb.text, dictForm)) result = null
     if (result != null) return result
 
@@ -64,7 +54,6 @@ internal fun JitenParser.tryMatchCompounds(
         if (result != null) return result
     }
 
-    // Classical 高き (df=高し) has the modern lemma only in NormalizedForm, which compounds use (気高い).
     if (verb.partOfSpeech == PartOfSpeech.IAdjective && dictForm.endsWith('し') && verb.normalizedForm.isNotEmpty() &&
         verb.normalizedForm.endsWith('い') && verb.normalizedForm != dictForm) {
         result = window(verb.normalizedForm)
@@ -75,7 +64,6 @@ internal fun JitenParser.tryMatchCompounds(
         (verb.text.contains("ない") || verb.text.contains("なかっ") || verb.text.contains("なく") ||
             verb.text.contains("ねえ") || verb.text.contains("ねー") || verb.text.contains("ねぇ") ||
             verb.text.contains("ませ") || verb.text.endsWith('ん') || verb.text.endsWith('ず'))) {
-        // Idioms are keyed under ない, so 一筋縄では+いかん must be retried as いかない.
         val negForm = when (dictForm) {
             "する" -> "しない"
             "いく" -> "いかない"
@@ -89,7 +77,6 @@ internal fun JitenParser.tryMatchCompounds(
         if (result != null) return result
     }
 
-    // ねぇ/ねー is never a key (ろくでも+ねぇ), so retry with ない; Sudachi normalizes these to 無い.
     if ((verb.partOfSpeech == PartOfSpeech.IAdjective || verb.normalizedForm == "無い" || verb.normalizedForm == "ない") &&
         dictForm.length >= 2 && (dictForm.endsWith("ねぇ") || dictForm.endsWith("ねえ") || dictForm.endsWith("ねー"))) {
         result = window(dictForm.dropLast(2) + "ない")
@@ -164,7 +151,6 @@ internal fun JitenParser.tryMatchCompounds(
     return null
 }
 
-/** C#'s List.Sort is an introsort, stable below 17 items (insertion sort); sortedByDescending is always stable. */
 internal fun JitenParser.sortByLengthDescending(set: Set<String>): List<String> = set.sortedByDescending { it.length }
 
 internal fun JitenParser.sortByLengthAscending(set: Set<String>): List<String> =
@@ -189,7 +175,6 @@ internal fun JitenParser.tryMatchCompoundWindow(
         if (startIndex <= lastConsumedIndex) continue
 
         val firstWord = wordInfos[startIndex]
-        // Particles over-merge as openers (とは); curated heads like しか (Vしか+ない) are expression-only.
         val curatedParticleOpener = firstWord.partOfSpeech == PartOfSpeech.Particle &&
             firstWord.text in JitenParser.ParticleExpressionOpeners
         if ((firstWord.partOfSpeech == PartOfSpeech.Particle || firstWord.partOfSpeech == PartOfSpeech.Interjection) &&
@@ -197,7 +182,6 @@ internal fun JitenParser.tryMatchCompoundWindow(
             continue
         if (firstWord.partOfSpeech == PartOfSpeech.Conjunction && firstWord.text.length == 1) continue
         if (firstWord.wasReclassifiedFromSuffix) continue
-        // A name's honorific can't open a window (ヴァレリア様|に言わせれば ≠ ように言う).
         if (startIndex > 0 && firstWord.text in TransitionRuleSets.HonorificSuffixes &&
             wordInfos[startIndex - 1].partOfSpeech.let {
                 it == PartOfSpeech.Noun || it == PartOfSpeech.CommonNoun || it == PartOfSpeech.Pronoun || it == PartOfSpeech.Name
@@ -238,7 +222,6 @@ internal fun JitenParser.tryMatchCompoundWindow(
 
         var wordIds: List<Int>? = lexicon.lookup(candidate)?.asList()
         if (wordIds != null && wordIds.isNotEmpty()) {
-            // A kanji-numeral span is a number, never a JMnedict name (四万, 二十三).
             val numeralSpan = candidate.all { it in JitenParser.NumeralKanji || it == '万' || it == '億' || it == '兆' }
             if (numeralSpan)
                 wordIds = wordIds.filter { id ->
@@ -269,7 +252,6 @@ internal fun JitenParser.tryMatchCompoundWindow(
 
         if (matchId != null && candidateHash in JitenParser.ExpressionExclusionHashes) continue
 
-        // A pronoun is never a suru-noun stem: 私+してない is not 私する "use for personal gain".
         if (matchId != null && firstWord.partOfSpeech == PartOfSpeech.Pronoun && lexicon.primaryPos(matchId) == PartOfSpeech.Verb)
             continue
 
@@ -289,14 +271,12 @@ internal fun JitenParser.findMatchingHint(hints: Array<FuriganaHint>?, token: Wo
 
         if (h.length == token.text.length) return h
 
-        // Partial hint ({開'あ}く): append the unhinted okurigana.
         val suffixStart = h.offset - token.startOffset + h.length
         return FuriganaHint(token.startOffset, token.text.length, h.reading + token.text.substring(suffixStart))
     }
     return null
 }
 
-/** State stands in for the dedup key: pass 1 builds exactly one RederiveState per dedup key (identity equality). */
 private data class ScoredCandidatesKey(
     val state: RederivationHelper.RederiveState,
     val normalizedForm: String,
@@ -316,7 +296,6 @@ internal fun JitenParser.findCandidate(candidates: List<FormCandidate>, wordId: 
 internal fun JitenParser.isInfinitiveResult(word: DeckWord?): Boolean =
     word?.lastConjugation.let { it == "(infinitive)" || it == "(unstressed infinitive)" }
 
-/** Kana なくなる is never 亡くなる "to die" (written in kanji); compounds like 耐え切れなくなった are untouched. */
 internal fun JitenParser.dropImpossibleKanaReadingCandidates(candidates: List<FormCandidate>?, word: WordInfo): List<FormCandidate>? {
     if (candidates.isNullOrEmpty()) return candidates
     if (word.text.startsWith("なくな") && JapaneseTextHelper.isAllHiragana(word.text))
@@ -334,7 +313,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
     val cachedCandidates = arrayOfNulls<Array<List<FormCandidate>?>>(sentencePairs.size)
     val rederiveCache = HashMap<DedupKey, RederivationHelper.RederiveState?>()
 
-    // Surface text is immutable across both passes.
     val isClassicalBySentence = BooleanArray(sentencePairs.size) { isClassicalSentence(sentencePairs[it]) }
 
     for (si in sentencePairs.indices) {
@@ -349,8 +327,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
             val nextIsForwardAnchor = nextInfo != null && nextInfo.text in TransitionRuleSets.ForwardAnchorSurfaces
             val prevNominalTarget = i > 0 && currentInfo.text in TransitionRuleSets.PrevNominalBoostSurfaces
 
-            // A counter homograph after a numeral (第二|話) stays rescorable; only pass 2 sees the numeral.
-            // A pick that is itself a numeral (ガンつく1|ワン) is already cohesive and must not reshuffle.
             val prevNumericCounter = i > 0 &&
                 AdjacentWordScorer.isNumericSurface(sentenceWords[i - 1].word.text) &&
                 hasCounterLookup(currentInfo.text) &&
@@ -364,12 +340,10 @@ internal fun JitenParser.applyAdjacentScoringCore(
             val prevResult = if (i > 0) sentenceWords[i - 1].result else null
             val nextResult = if (i < sentenceWords.size - 1) sentenceWords[i + 1].result else null
 
-            // An infinitive after の, a noun or another infinitive is suspect (群れ、群れ); chains cascade left to right.
             val infinitiveAfterNominal = isInfinitiveResult(currentResult) && i > 0 &&
                 (prevInfo!!.text == "の" || isInfinitiveResult(prevResult) ||
                     (prevResult != null && PosMask.has(PosMask.NounLike, PosMask.fromList(prevResult.partsOfSpeech))))
 
-            // A sentence-final verb may be an interjection homograph (来い "come!") the first pass can't see.
             val sentenceFinalVerb = i == sentenceWords.size - 1 && PartOfSpeech.Verb in currentResult.partsOfSpeech
 
             if (!isArchaicPass1 && !nextIsCopula && !nextIsForwardAnchor && !prevNominalTarget && !prevNumericCounter && !hasHint &&
@@ -388,7 +362,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
                     }
                 }
 
-            // infinitiveAfterNominal bypasses the prefilter: its context may turn nominal only in pass 2.
             if (!forceRederive && !nextIsCopula && !isArchaicPass1 && !infinitiveAfterNominal &&
                 !TransitionRuleEngine.couldAnySoftRuleApply(currentResult.partsOfSpeech, currentInfo.text,
                     prevResult?.partsOfSpeech, prevInfo?.text, nextResult?.partsOfSpeech, nextInfo?.text))
@@ -430,7 +403,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
     for (sentenceWords in sentencePairs) tokenCount += sentenceWords.size
     val corrected = ArrayList<DeckWord>(tokenCount)
     val bonusCache = HashMap<FormCandidate, Int>()
-    // Shareable because base scores are context-free and the copula flag clear is keyed; bonuses stay per token.
     val scoredMemo = HashMap<ScoredCandidatesKey, ScoredCandidates>()
 
     for (si in sentencePairs.indices) {
@@ -459,13 +431,11 @@ internal fun JitenParser.applyAdjacentScoringCore(
                 candidates = cached
                 fromFirstPassCache = true
             } else if (state != null) {
-                // Kanji surfaces only: kana after a numeral is usually not a counter (何|か, not 箇/課).
                 val admitCounters = i > 0 &&
                     AdjacentWordScorer.isNumericSurface(sentenceWords[i - 1].word.text) &&
                     currentInfo.text.any(JapaneseTextHelper::isKanji) &&
                     hasCounterLookup(currentInfo.text)
 
-                // Hinted tokens skip the memo: the hint changes the POS filter and is per position.
                 if (!tokenHasHint)
                     memoKey = ScoredCandidatesKey(state, currentInfo.normalizedForm,
                         currentInfo.hasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant),
@@ -482,7 +452,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
                 }
             }
 
-            // A kana surface can't resolve to a kanji-only homograph (kana なくなる ≠ 亡くなる).
             if (!memoHit) candidates = dropImpossibleKanaReadingCandidates(candidates, currentInfo)
 
             if (candidates.isNullOrEmpty()) {
@@ -498,7 +467,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
             val context = AdjacentWordScorer.AdjacentContext.create(prevResult?.partsOfSpeech, prevInfo?.text,
                 nextResult?.partsOfSpeech, nextInfo?.text)
 
-            // Adjacent context (archaic, sentence edges) only affects WordPriorityScorer; interior tokens keep traces.
             val skipRescore = fromFirstPassCache && !isArchaicSentence && i > 0 && i < sentenceWords.size - 1
 
             val scoringContext = memoContext ?: FormScoringContext.create(
@@ -510,13 +478,11 @@ internal fun JitenParser.applyAdjacentScoringCore(
                 sudachiPOS = currentInfo.partOfSpeech,
                 isSudachiPossibleDependant = currentInfo.hasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant))
 
-            // 来い → int 2742070, not 来る's imperative; only this pass knows the token is sentence-final.
             val sfInterjCurrent = if (scoringContext.isSentenceFinal)
                 findCandidate(candidates, currentResult.wordId, currentResult.readingIndex) else null
             val interjectionFlip = sfInterjCurrent != null &&
                 FormCandidateSelector.applySentenceFinalInterjection(sfInterjCurrent, candidates, scoringContext) != null
 
-            // A confident sentence-final verb gets only the interjection override, never an adjacency flip (行けよ).
             val onlyInterjectionAllowed = scoringContext.isSentenceFinal && ScoringPolicy.isHighConfidence(currentMargin) &&
                 PartOfSpeech.Verb in currentResult.partsOfSpeech
 
@@ -531,7 +497,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
                 map[cv.first] = (map[cv.first] ?: 0) + cv.second
             }
 
-            // The next surface (前/後) selects a homograph reading the priority scorer would miss.
             if (nextInfo != null) {
                 for ((targetWordId, anchor) in TransitionRuleSets.ForwardAnchorBoosts) {
                     if (nextInfo.text in anchor.first) {
@@ -541,7 +506,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
                 }
             }
 
-            // A nominal on the left selects the enumerating homograph (NといいNといい).
             if (prevResult != null && currentInfo.text in TransitionRuleSets.PrevNominalBoostSurfaces &&
                 PosMask.has(PosMask.NounLike, PosMask.fromList(prevResult.partsOfSpeech))) {
                 for ((targetWordId, boost) in TransitionRuleSets.PrevNominalBoosts) {
@@ -551,7 +515,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
                 }
             }
 
-            // Copula follows nominals only, so nouns must be eligible for the noun-copula synergy.
             if (nextIsCopula) for (c in candidates) c.isPosIncompatibleDirectSurface = false
 
             val leftDictForm = prevInfo?.dictionaryForm
@@ -578,7 +541,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
 
             if (memoKey != null && !memoHit) scoredMemo[memoKey] = ScoredCandidates(candidates, scoringContext)
 
-            // Archaic context changes base scores and can flip the winner.
             if (!anyNonZeroBonus && isArchaicSentence) {
                 val phase2Best = candidates.maxByOrNull { it.totalScore }
                 anyNonZeroBonus = phase2Best != null &&
@@ -622,7 +584,6 @@ internal fun JitenParser.applyAdjacentScoringCore(
     return corrected
 }
 
-// --- ported (needed by the skeleton) ---
 
 internal fun JitenParser.pickBestFormCandidate(
     allCandidates: MutableList<FormCandidate>,
@@ -641,7 +602,6 @@ internal fun JitenParser.pickBestFormCandidate(
     return result.best to result.marginToSecond
 }
 
-/** PreMatchedWordId is keyed: same-surface pins (帽子のツバ→鍔, ツバを飲む→唾) must not share a resolution. */
 internal fun getDedupKey(wi: WordInfo) = DedupKey(wi.text, wi.partOfSpeech, wi.dictionaryForm, wi.reading, wi.isPersonNameContext,
     PosMapper.isNameLikeSudachiNoun(wi.partOfSpeech, wi.partOfSpeechSection1, wi.partOfSpeechSection2, wi.partOfSpeechSection3),
     wi.preMatchedWordId)

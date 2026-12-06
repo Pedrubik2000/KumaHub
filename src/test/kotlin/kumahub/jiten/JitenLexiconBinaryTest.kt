@@ -8,11 +8,6 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Paths
 
-/**
- * JitenLexicon.write + map answer exactly as the parsed .tsv.gz. The small lexicon always runs; the real one when
- * KUMAPIE_JITEN_LEXICON is set (every key, every word), and Jiten's 1 434 cases parsed both ways when KUMAPIE_JITEN_CASES and
- * KUMAPIE_SUDACHI_DIC are set too (KUMAPIE_SUDACHI_USER: the user dictionary). Prints the load times.
- */
 class JitenLexiconBinaryTest {
     @TempDir lateinit var dir: File
 
@@ -65,11 +60,9 @@ class JitenLexiconBinaryTest {
         val made = bin.lastModified()
         JitenLexicon.cached(tsv, bin)
         assertEquals(made, bin.lastModified(), "a current file is mapped, not written again")
-        // not a lexicon file (its own name: Windows can't overwrite a mapped file): rebuilt from the tsv
         val bad = File(dir, "bad.bin").apply { writeBytes(ByteArray(64)); setLastModified(tsv.lastModified() + 1000) }
         assertEquals(3, JitenLexicon.cached(tsv, bad).keyCount)
         assertEquals(3, JitenLexicon.map(bad).keyCount)
-        // the tsv replaced by another one with an OLDER date: still rebuilt (the header keeps the tsv's length and date)
         val other = File(dir, "other.bin")
         JitenLexicon.cached(tsv, other)
         tsv.writeText(tiny.replace("L	たべる	200\n", "").replace("keys 3", "keys 2")); tsv.setLastModified(1_000_000_000L)

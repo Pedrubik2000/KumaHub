@@ -1,4 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/FuriganaHintExtractor.cs
 package kumahub.jiten
 
 data class FuriganaHint(val offset: Int, val length: Int, val reading: String)
@@ -8,7 +7,6 @@ object FuriganaHintExtractor {
 
     private val HintPattern = Regex(AnnotationPattern)
 
-    /** Drops inline furigana markup ({base'reading}), keeping only the base text. */
     fun strip(annotatedText: String): String =
         if (annotatedText.isEmpty()) annotatedText else HintPattern.replace(annotatedText, "$1")
 

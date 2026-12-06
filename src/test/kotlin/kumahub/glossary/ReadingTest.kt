@@ -10,7 +10,7 @@ class ReadingTest {
     @Test
     fun `sumimasen with downstep 4 is low high high high low`() {
         lh("すみません", 4) shouldBe "L H H H L"
-        Reading.pitch("すみません", 4)!!.drop shouldBe 3 // the line falls after せ
+        Reading.pitch("すみません", 4)!!.drop shouldBe 3
         Reading.pitch("すみません", 4)!!.name shouldBe "nakadaka"
     }
 

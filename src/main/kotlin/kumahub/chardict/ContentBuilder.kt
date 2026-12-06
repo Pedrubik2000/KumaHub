@@ -3,16 +3,11 @@ package kumahub.chardict
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * The Yomitan structured-content card of a character and the term entry around it: the port of Bee's
- * `content_builder.rs` (MIT, see NOTICE.md). The ids in `data` ("name", "name-romaji", "portrait-container", "source",
- * "role-container", "role") are what kumapie's Hoshidicts reads, so they stay as they are.
- */
 class ContentBuilder(private val settings: DictSettings) {
     companion object {
         private val OPT_IS = setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         private val RE_VNDB_SPOILER = Regex("\\[spoiler].*?\\[/spoiler]", OPT_IS)
-        private val RE_ANILIST_SPOILER = Regex("~!.*?(!~|\\z)", RegexOption.DOT_MATCHES_ALL) // an unclosed ~! hides the rest
+        private val RE_ANILIST_SPOILER = Regex("~!.*?(!~|\\z)", RegexOption.DOT_MATCHES_ALL)
         private val RE_URL = Regex("\\[url=[^\\]]+]([^\\[]*)\\[/url]", RegexOption.IGNORE_CASE)
         private val RE_QUOTE = Regex("\\[quote](.*?)\\[/quote]", OPT_IS)
         private val RE_CODE = Regex("\\[code](.*?)\\[/code]", OPT_IS)
@@ -30,11 +25,9 @@ class ContentBuilder(private val settings: DictSettings) {
         private const val MAX_DISPLAY_HEIGHT = 100
         private const val FALLBACK_DISPLAY_WIDTH = 67
 
-        /** Removes spoilers: VNDB [spoiler]..[/spoiler] and AniList ~!..!~. */
         fun stripSpoilers(text: String): String =
             RE_ANILIST_SPOILER.replace(RE_VNDB_SPOILER.replace(text, ""), "").trim()
 
-        /** [url=..]x[/url], [quote], [code], [raw], [u], [s] down to their inner text. */
         fun parseVndbMarkup(text: String): String {
             var t = RE_URL.replace(text, "$1")
             t = RE_QUOTE.replace(t, "$1")
@@ -44,7 +37,6 @@ class ContentBuilder(private val settings: DictSettings) {
             return RE_STRIKETHROUGH.replace(t, "$1")
         }
 
-        /** BBCode [b] and [i] into structured-content spans: a string when there are no tags, else an array of strings and spans. */
         fun parseBbcodeToStructured(text: String): Any {
             val nodes = ArrayList<JSONObject>()
             var working = text
@@ -52,7 +44,7 @@ class ContentBuilder(private val settings: DictSettings) {
                 val m = RE_BBCODE_INNER.find(working) ?: break
                 val open = m.groupValues[1].lowercase()
                 val close = m.groupValues[3].lowercase()
-                if (open != close) { // mismatched: keep the content, drop the tags
+                if (open != close) {
                     working = working.substring(0, m.range.first) + m.groupValues[2] + working.substring(m.range.last + 1)
                     continue
                 }
@@ -80,7 +72,6 @@ class ContentBuilder(private val settings: DictSettings) {
             return if (result.length() == 1) result.get(0) else result
         }
 
-        /** [month, day] as "September 1". */
         fun formatBirthday(birthday: List<Int>): String {
             if (birthday.size < 2) return ""
             return "${MONTHS.getOrNull(birthday[0] - 1) ?: "Unknown"} ${birthday[1]}"
@@ -95,7 +86,6 @@ class ContentBuilder(private val settings: DictSettings) {
         private fun img(path: String, w: Int, h: Int): JSONObject = JSONObject().put("tag", "img").put("path", path)
             .put("width", w).put("height", h).put("sizeUnits", "px").put("collapsible", false).put("collapsed", false).put("background", false)
 
-        /** The honorific note on top of a card: "さん - Generic polite suffix". */
         fun honorificBanner(suffixDisplay: String, suffixDescription: String): JSONObject = JSONObject()
             .put("tag", "div")
             .put("style", JSONObject().put("fontSize", "0.85em").put("color", "#4A90D9").put("borderColor", "#4A90D9")
@@ -103,7 +93,6 @@ class ContentBuilder(private val settings: DictSettings) {
             .put("content", JSONArray().put(span(suffixDisplay, JSONObject().put("fontWeight", "bold"))).put(JSONObject().put("tag", "span").put("content", " — $suffixDescription")))
     }
 
-    /** Sex, age, height, weight, blood type and birthday on one line. */
     fun formatStats(c: Character): String {
         val parts = ArrayList<String>()
         c.sex?.let { s -> SEX_DISPLAY[s.lowercase()]?.let(parts::add) }
@@ -195,7 +184,6 @@ class ContentBuilder(private val settings: DictSettings) {
         }
     }
 
-    /** The card of a character with one appearance: name, romaji, portrait, "From: <title>", role badge, description, traits, seiyuu. */
     fun buildContent(
         c: Character, imagePath: String?, imageDims: Pair<Int, Int>?,
         seiyuuImagePath: String?, seiyuuDims: Pair<Int, Int>?, gameTitle: String,
@@ -208,14 +196,12 @@ class ContentBuilder(private val settings: DictSettings) {
                 .put("style", JSONObject().put("fontSize", "0.9em").put("color", "#888").put("marginTop", "4px")).put("content", "From: $gameTitle"))
         }
         if (settings.showTag) {
-            // a div around the span: tools that strip HTML (JL) and Yomitan's schema both want it
             content.put(JSONObject().put("tag", "div").put("data", JSONObject().put("id", "role-container")).put("content", roleBadge(c.role, true)))
         }
         tail(c, seiyuuImagePath, seiyuuDims, content)
         return content
     }
 
-    /** The card of a character in several media: one (role badge, "From: <title>") row per appearance, best role first. */
     fun buildMergedContent(
         c: Character, imagePath: String?, imageDims: Pair<Int, Int>?,
         seiyuuImagePath: String?, seiyuuDims: Pair<Int, Int>?, appearances: List<Pair<String, String>>,

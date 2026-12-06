@@ -3,7 +3,6 @@ package kumahub.glossary
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Yomitan structured content as plain blocks of runs, with a size budget: the quick cards (kumapie TV, kumahon) take their meaning lines from [meaningLines]. Native entries: [GlossaryTree]. */
 object GlossaryNodes {
     data class Run(
         val text: String,

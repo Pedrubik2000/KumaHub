@@ -1,8 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/KanaConverter.cs,
-// Jiten.Parser/KanaNormalizer.cs
 package kumahub.jiten
 
-/** Jiten's two-generation result cache is left out: the conversion is a char loop, cheaper than a map probe on a phone. */
 object KanaConverter {
     fun toNormalizedHiragana(text: String): String = KanaNormalizer.normalize(toHiragana(text, convertLongVowelMark = false))
 
@@ -14,7 +11,6 @@ object KanaConverter {
         return JapaneseTextHelper.toHiragana(text, convertLongVowelMark)
     }
 
-    /** Plain kana/kanji folds here; ヵヶヮゎ match JapaneseTextHelper's spellings; anything else goes to WanaKana. */
     fun tryFoldKatakana(text: String, convertLongVowelMark: Boolean): String? {
         for (c in text) {
             if (c in 'ぁ'..'ゔ' || JapaneseTextHelper.isKanji(c) || c in 'ァ'..'ヶ') continue
@@ -34,7 +30,6 @@ object KanaConverter {
         return String(out)
     }
 
-    // ゎ is excluded: JapaneseTextHelper rewrites it to わ.
     private fun isAlreadyHiragana(text: String): Boolean {
         for (c in text) {
             if (c in 'ぁ'..'ゔ' && c != 'ゎ') continue
@@ -54,7 +49,6 @@ object KanaNormalizer {
         for (c in "あかさたなはまやらわがざだばぱゃアカサタナハマヤラワガザダバパャ") put(c, 'あ')
     }
 
-    /** Every ー after a kana becomes that kana's vowel; a leading ー or one after a non-kana stays. */
     fun normalize(input: String): String {
         if (input.isEmpty() || input.indexOf('ー') == -1) return input
         val out = CharArray(input.length)

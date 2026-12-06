@@ -12,12 +12,6 @@ import java.util.zip.Deflater
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
-/**
- * Writes the characters as a Yomitan dictionary zip with the same structure as Bee's `dict_builder.rs` (MIT, see
- * NOTICE.md): index.json, tag_bank_1.json, term_bank_N.json (2000 entries each) and img/<file>. A character gets
- * entries for its name (and each half of it), the kana forms, its aliases, and every honorific variant of those
- * (さん, ちゃん, 先生, ...), all with the same structured-content card. kumapie's Hoshidicts reads the result.
- */
 class YomitanCharacterZip(
     private val settings: DictSettings = DictSettings(),
     private val title: String = DEFAULT_TITLE,
@@ -25,17 +19,12 @@ class YomitanCharacterZip(
     private val revision: String = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmm")),
 ) {
     companion object {
-        /** kumahon's own dictionary title: distinct from kumapie's "Bee's Characters (books & manga)", and it still says "Characters" for isCharacter. */
         const val DEFAULT_TITLE = "kumahon Characters (books & manga)"
         const val TERM_BANK_LIMIT = 2_000
 
         private fun score(role: String) = when (role) { "main" -> 100; "primary" -> 75; "side" -> 50; "appears" -> 25; else -> 0 }
         private fun roleImportance(role: String) = when (role) { "main" -> 0; "primary" -> 1; "side" -> 2; "appears" -> 3; else -> 4 }
 
-        /**
-         * AniList alternative names often read "Romanized (日本語)": the Japanese part is the term and the romanized
-         * part (as kana) its reading. Anything else is returned as it is, without a reading.
-         */
         internal fun parseAltNameFormat(alias: String): Pair<String, String?> {
             val open = alias.lastIndexOf('(')
             if (open >= 0) {
@@ -54,7 +43,6 @@ class YomitanCharacterZip(
         private val BANNERS: List<String> by lazy { HONORIFIC_SUFFIXES.map { (d, _, desc) -> ContentBuilder.honorificBanner(d, desc).toString() } }
     }
 
-    /** A card's serialized items: the card itself, or with an honorific banner on top. */
     private class Card(val items: String) {
         fun plain() = "{\"type\":\"structured-content\",\"content\":[$items]}"
         fun honorific(banner: String) = "{\"type\":\"structured-content\",\"content\":[$banner${if (items.isEmpty()) "" else ",$items"}]}"
@@ -78,15 +66,10 @@ class YomitanCharacterZip(
     private var finalized = false
     private val skippedNoJapanese = HashMap<String, Int>()
 
-    /** Characters without a Japanese name that were left out, per media title. */
     val skippedNoJapaneseSummary: Map<String, Int> get() = skippedNoJapanese.toSortedMap()
 
     val hasEntries: Boolean get() = entries.isNotEmpty() || honorificSources.isNotEmpty() || merged.isNotEmpty()
 
-    /**
-     * Collects a character for [write]. The same (source, id) in several media, or the same name (spaces ignored),
-     * becomes one entry with one appearance row per media; two different characters with one name stay two.
-     */
     fun addCharacter(c: Character, gameTitle: String) {
         check(!finalized) { "already written" }
         if (c.nameOriginal.isEmpty()) {
@@ -120,7 +103,6 @@ class YomitanCharacterZip(
         m.character = fillGaps(m.character, other)
     }
 
-    /** First-non-null wins; aliases are the union. */
     private fun fillGaps(b: Character, o: Character): Character {
         fun union(x: List<String>, y: List<String>): List<String> {
             val seen = x.toMutableSet()
@@ -146,7 +128,7 @@ class YomitanCharacterZip(
         if (finalized) return
         finalized = true
         for (m in merged) {
-            m.appearances.sortBy { roleImportance(it.first) } // stable: main first
+            m.appearances.sortBy { roleImportance(it.first) }
             generateEntries(m)
         }
         merged.clear()
@@ -194,8 +176,8 @@ class YomitanCharacterZip(
         val hasSplit = parts.hasSpace || parts.family != null
 
         if (hasSplit) {
-            addOnce(parts.original, readings.full) // "須々木 心一"
-            addOnce(parts.combined, readings.full) // "須々木心一"
+            addOnce(parts.original, readings.full)
+            addOnce(parts.combined, readings.full)
             for (cand in candidates) {
                 cand.family?.let { addOnce(it, readings.family) }
                 cand.given?.let { addOnce(it, readings.given) }
@@ -203,8 +185,6 @@ class YomitanCharacterZip(
         } else {
             addOnce(name, readings.full)
         }
-        // a dotted name (ソフィナ・ブリビア): the full name without its dots, and each piece (2+ characters) as a headword of its own;
-        // the card's own "name" line keeps the full name, which is how a reader tells a piece from the whole (FaceMatcher)
         val dotted = NameParser.dottedParts(name)
         fun partReading(p: String) = if (Kana.containsKanji(p)) readings.full else Kana.kataToHira(p)
         if (dotted.isNotEmpty()) {
@@ -212,12 +192,10 @@ class YomitanCharacterZip(
             for (p in dotted) addOnce(p, partReading(p))
         }
 
-        // hiragana and katakana forms
         if (hasSplit) {
             val kataFamily = Kana.hiraToKata(readings.family)
             val kataGiven = Kana.hiraToKata(readings.given)
             addOnce(readings.family + readings.given, readings.full)
-            // "すずき しんいち" is added without the empty check, as Bee does
             val hiraSpaced = "${readings.family} ${readings.given}"
             if (added.add(hiraSpaced)) add(hiraSpaced, readings.full)
             addOnce(readings.family, readings.family)
@@ -232,7 +210,6 @@ class YomitanCharacterZip(
             addOnce(Kana.hiraToKata(readings.full), readings.full)
         }
 
-        // honorific bases: every written form of the name, with its reading
         val bases = ArrayList<Pair<String, String>>()
         if (hasSplit) {
             for (cand in candidates) {
@@ -259,7 +236,6 @@ class YomitanCharacterZip(
             for (p in dotted) bases.add(p to partReading(p))
         }
 
-        // aliases ("Romanized (日本語)" or plain), with the spoiler ones when spoilers are on
         val spoilerAliases = if (settings.showSpoilers) c.spoilerAliases else emptyList()
         for (alias in c.aliases + spoilerAliases) {
             if (alias.isEmpty()) continue
@@ -293,12 +269,6 @@ class YomitanCharacterZip(
         return tags.toString()
     }
 
-    /**
-     * Writes the zip. Honorific entries are built one at a time and streamed into the term banks (a character has
-     * dozens of names times ~270 honorifics: they are never all in memory). Entries whose term holds 妃 after at
-     * least one character and whose first part is a consort's name (玉葉妃 where the dictionary has no 玉葉) are
-     * also written without it (玉葉, 玉葉さん, ...) in a last bank: how kumapie's `reading_characters.py` `_bare` does it.
-     */
     fun write(out: OutputStream) {
         finalizeEntries()
         val zip = ZipOutputStream(out)
@@ -322,7 +292,6 @@ class YomitanCharacterZip(
         }
         val baseTerms = HashSet<String>()
         val honorificTerms = HashSet<String>()
-        // 妃 terms: the entry's parts (the card is shared, not copied); its text is built again only for a bare name
         class Kisaki(val e: Entry, val banner: Int)
         val kisaki = ArrayList<Kisaki>()
         fun emit(e: Entry, banner: Int) {
@@ -348,7 +317,6 @@ class YomitanCharacterZip(
                 }
             }
         }
-        // bare consort names
         fun known(t: String) = t in baseTerms || t in honorificTerms
         val consorts = HashSet<String>()
         for (terms in listOf(baseTerms, honorificTerms)) {
@@ -378,7 +346,7 @@ class YomitanCharacterZip(
         }
         flush()
 
-        for ((file, bytes) in images) { // already compressed: stored
+        for ((file, bytes) in images) {
             val e = ZipEntry("img/$file")
             e.method = ZipEntry.STORED
             e.size = bytes.size.toLong()
@@ -392,7 +360,6 @@ class YomitanCharacterZip(
         zip.flush()
     }
 
-    /** Writes [file] through a .tmp name, so a reader listing *.zip never sees half a file. */
     fun writeFile(file: File) {
         val tmp = File(file.absoluteFile.parentFile, file.name + ".tmp")
         try {
@@ -403,7 +370,7 @@ class YomitanCharacterZip(
                 java.nio.file.Files.move(tmp.toPath(), file.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             }
         } finally {
-            tmp.delete() // gone after a move; after a failure it must not stay
+            tmp.delete()
         }
     }
 }

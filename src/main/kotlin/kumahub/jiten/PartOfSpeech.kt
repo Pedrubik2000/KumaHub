@@ -1,14 +1,11 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Core/Data/PartOfSpeech.cs
 package kumahub.jiten
 
-/** Ordinals equal Jiten's enum values (PosMask bits depend on them). */
 enum class PartOfSpeech {
     Unknown, Noun, Verb, IAdjective, Adverb, Particle, Conjunction, Auxiliary, Adnominal, Interjection, Symbol, Prefix,
     Filler, Name, Pronoun, NaAdjective, Suffix, CommonNoun, SupplementarySymbol, BlankSpace, Expression,
     NominalAdjective, Numeral, PrenounAdjectival, Counter, AdverbTo, NounSuffix,
 }
 
-/** C# uint masks as Int: bit n = PartOfSpeech ordinal n (27 bits). */
 object PosMask {
     fun bit(pos: PartOfSpeech): Int = 1 shl pos.ordinal
 
@@ -25,7 +22,6 @@ object PosMask {
     val PredicateHost = bits(PartOfSpeech.Verb, PartOfSpeech.IAdjective, PartOfSpeech.Auxiliary)
     val AdverbGroup = bits(PartOfSpeech.Adverb, PartOfSpeech.AdverbTo)
 
-    /** Content words that carry topic signal (no function words, symbols, numerals, affixes or names). */
     val ContentWord = bits(PartOfSpeech.Noun, PartOfSpeech.Verb, PartOfSpeech.IAdjective, PartOfSpeech.Adverb,
         PartOfSpeech.NaAdjective, PartOfSpeech.CommonNoun, PartOfSpeech.Expression, PartOfSpeech.NominalAdjective,
         PartOfSpeech.PrenounAdjectival, PartOfSpeech.Counter, PartOfSpeech.AdverbTo)
@@ -51,7 +47,6 @@ object PosMask {
     fun has(mask: Int, bits: Int): Boolean = (mask and bits) != 0
 }
 
-/** Ordinals equal Jiten's enum values. */
 enum class PartOfSpeechSection {
     None, Amount, Alphabet, FullStop, BlankSpace, Suffix, Pronoun, Independant, Dependant, Filler, Common,
     SentenceEndingParticle, Counter, ParallelMarker, BindingParticle, PotentialAdverb, CaseMarkingParticle,
@@ -64,9 +59,7 @@ enum class PartOfSpeechSection {
     PlaceName, TaruAdjective,
 }
 
-// PartOfSpeechExtension
 
-/** A Sudachi or JMdict POS string to [PartOfSpeech] ([PosMapper.fromAny]). */
 fun String.toPartOfSpeech(): PartOfSpeech = PosMapper.fromAny(this)
 
 fun List<String>.toPartOfSpeech(): List<PartOfSpeech> = map { it.toPartOfSpeech() }

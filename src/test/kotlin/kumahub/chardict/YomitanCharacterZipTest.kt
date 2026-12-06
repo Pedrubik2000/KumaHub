@@ -12,7 +12,6 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 
-/** The zip structure Bee's `dict_builder.rs` produces, read the way kumapie's Hoshidicts reads it. */
 class YomitanCharacterZipTest {
     private val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 1, 2, 3)
 
@@ -57,13 +56,13 @@ class YomitanCharacterZipTest {
     @Test fun zipHasIndexTagBankTermBankAndImages() {
         val out = build(DictSettings(), souma() to "食戟のソーマ")
         assertEquals(listOf("index.json", "tag_bank_1.json", "term_bank_1.json"), out.files.keys.take(3))
-        assertEquals("img/c1.jpg", out.files.keys.last()) // images last
+        assertEquals("img/c1.jpg", out.files.keys.last())
         val index = JSONObject(out.json("index.json"))
         assertEquals("kumahon Characters (books & manga)", index.getString("title"))
         assertEquals("20261124_1200", index.getString("revision"))
         assertEquals(3, index.getInt("format"))
-        assertTrue("character" in index.getString("title").lowercase()) // Hoshidicts.isCharacter: the title says "character"
-        assertFalse(index.has("downloadUrl")) // no 127.0.0.1 links on a phone
+        assertTrue("character" in index.getString("title").lowercase())
+        assertFalse(index.has("downloadUrl"))
         val tags = JSONArray(out.json("tag_bank_1.json"))
         assertEquals("name", tags.getJSONArray(0).getString(0))
         assertEquals(setOf("name", "main", "primary", "side", "appears", "dict-built"), (0 until tags.length()).map { tags.getJSONArray(it).getString(0) }.toSet())
@@ -76,9 +75,9 @@ class YomitanCharacterZipTest {
         val e = out.entry("幸平創真").single()
         assertEquals(8, e.length())
         assertEquals("ゆきひらそうま", e.getString(1))
-        assertEquals("name primary", e.getString(2)) // tags
+        assertEquals("name primary", e.getString(2))
         assertEquals("", e.getString(3))
-        assertEquals(75, e.getInt(4)) // primary's score
+        assertEquals(75, e.getInt(4))
         assertEquals(0, e.getInt(6)); assertEquals("", e.getString(7))
         val sc = e.getJSONArray(5).getJSONObject(0)
         assertEquals("structured-content", sc.getString("type"))
@@ -92,7 +91,6 @@ class YomitanCharacterZipTest {
         assertEquals(80, img.getInt("width")); assertEquals(100, img.getInt("height")); assertEquals("px", img.getString("sizeUnits"))
         assertEquals("From: 食戟のソーマ", content.getJSONObject(3).getString("content"))
         assertEquals("Main Character", content.getJSONObject(4).getJSONObject("content").getString("content"))
-        // folded sections: description, character information, voiced by
         val summaries = (5 until content.length()).map { content.getJSONObject(it).getJSONArray("content").getJSONObject(0).getString("content") }
         assertEquals(listOf("Description", "Character Information", "Voiced by"), summaries)
     }
@@ -106,9 +104,9 @@ class YomitanCharacterZipTest {
         assertEquals("ゆきひら", byTerm["ゆきひら"]); assertEquals("そうま", byTerm["そうま"])
         assertEquals("ゆきひらそうま", byTerm["ユキヒラソウマ"])
         assertEquals("ゆきひら", byTerm["ユキヒラ"]); assertEquals("そうま", byTerm["ソウマ"])
-        assertEquals("あおきうみ", byTerm["碧井海"]) // "Aoki Umi (碧井海)": the term inside, the reading from outside
-        assertEquals("ゆきひらそうま", byTerm["秘密の名前"]) // spoiler alias (spoilers on), the name's reading
-        assertFalse("Soma" in byTerm) // no Japanese in it
+        assertEquals("あおきうみ", byTerm["碧井海"])
+        assertEquals("ゆきひらそうま", byTerm["秘密の名前"])
+        assertFalse("Soma" in byTerm)
         assertEquals(out.terms.size, out.terms.map { it.getString(0) }.toSet().size, "no term twice")
     }
 
@@ -122,12 +120,10 @@ class YomitanCharacterZipTest {
         assertFalse(banner.has("data"))
         assertEquals("さん", banner.getJSONArray("content").getJSONObject(0).getString("content"))
         assertEquals(" — Generic polite suffix (Mr./Ms./Mrs.)", banner.getJSONArray("content").getJSONObject(1).getString("content"))
-        assertEquals("name", content.getJSONObject(1).getJSONObject("data").getString("id")) // then the same card
-        // family, given, kana and alias forms get theirs too
+        assertEquals("name", content.getJSONObject(1).getJSONObject("data").getString("id"))
         for (t in listOf("幸平ちゃん", "創真君", "そうまくん", "ソウマ先生", "碧井海様")) assertTrue(out.entry(t).isNotEmpty(), t)
         assertEquals("あおきうみさま", out.entry("碧井海様").single().getString(1))
         assertEquals("ゆきひらそうまさま", out.entry("幸平創真様").single().getString(1))
-        // 269 suffixes on every base form: far more entries than the base ones
         assertTrue(out.terms.size > 1000, "${out.terms.size}")
         assertEquals(out.terms.size, out.terms.map { it.getString(0) }.toSet().size, "no term twice")
     }
@@ -143,7 +139,6 @@ class YomitanCharacterZipTest {
         assertEquals("img/c1.jpg", portraitPath(plain))
     }
 
-    // Hoshidicts.character / fromWork / portraitPath, as kumapie-tv's code reads a glossary
     private fun character(glossary: String): Pair<String, String?>? {
         if ("\"name-romaji\"" !in glossary) return null
         val top = JSONArray(glossary).optJSONObject(0)?.optJSONArray("content") ?: return null

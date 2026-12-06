@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** [PeerSync.apply] driven with a canned answer: no HTTP, an in-memory PeerPrefs and a real store. */
 class PeerSyncApplyTest {
     @TempDir lateinit var dir: File
     private val open = mutableListOf<SqlDb>()
@@ -38,17 +37,16 @@ class PeerSyncApplyTest {
         assertEquals(setOf("猫"), store.sharedWords())
         val since = JSONObject(prefs[PeerSync.SINCE]!!)
         assertEquals("E1", since.getString("epoch")); assertEquals(4, since.getLong("seq")); assertEquals("h:1", since.getString("hub"))
-        assertEquals("E1", JSONObject(File(dir, "parts.json").readText()).getString("epoch")) // cache updated
+        assertEquals("E1", JSONObject(File(dir, "parts.json").readText()).getString("epoch"))
         assertEquals("ok: sent 0, took 1", prefs[PeerSync.LAST_RESULT])
     }
 
     @Test fun whenApplyThrowsMidwaySinceIsNotSaved() {
         card()
         val req = peer.buildRequest(store)
-        // an event that is not an object throws after the cache and the hub app were written, before the events and SINCE
         runCatching { peer.apply(store, answer(JSONArray().put(5)), req) }.also { assertTrue(it.isFailure) }
         assertNull(prefs[PeerSync.SINCE])
         assertNull(prefs[PeerSync.LAST_RESULT])
-        assertNotNull(File(dir, "parts.json").takeIf { it.isFile }) // what was written before the throw stays: the next sync claims it
+        assertNotNull(File(dir, "parts.json").takeIf { it.isFile })
     }
 }

@@ -1,6 +1,5 @@
 package kumahub.chardict
 
-// Generated from Bee's name_parser.rs HONORIFIC_SUFFIXES (MIT, see NOTICE.md): (display form, hiragana reading, English description).
 internal val HONORIFIC_SUFFIXES: List<Triple<String, String, String>> = listOf(
     Triple("さん", "さん", "Generic polite suffix (Mr./Ms./Mrs.)"),
     Triple("様", "さま", "Very formal/respectful (Lord/Lady/Dear)"),

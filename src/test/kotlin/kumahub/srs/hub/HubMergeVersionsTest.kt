@@ -7,7 +7,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** Each part of HubStore.merge: a request that changes only it raises only its version tags; the same request again raises none. */
 class HubMergeVersionsTest {
     @TempDir lateinit var dir: File
 
@@ -28,7 +27,7 @@ class HubMergeVersionsTest {
     @Test fun personal() = check("personal", setOf("w:personal"), req("personal" to JSONArray("""[{"lang":"ja","text":"t","time":5}]""")))
     @Test fun streams() = check("streams", setOf("w:streams"), req("streams" to JSONObject("""{"alone_seen":["e1"]}""")))
     @Test fun carded() = check("carded", setOf("c:d1"), req("carded" to JSONObject("""{"d1":{"made":5,"n":1}}""")),
-        req("carded" to JSONObject("""{"d1":{"made":6,"n":1}}"""))) // made alone is not a change
+        req("carded" to JSONObject("""{"d1":{"made":6,"n":1}}""")))
     @Test fun fsrsAndDevicesBumpNothing() = check("other", emptySet(),
         req("fsrs" to JSONObject("""{"ja":{"retention":0.9}}"""), "model" to "Pixel", "made" to 1), req("fsrs" to JSONObject("""{"ja":{"retention":0.9}}"""), "model" to "Pixel", "made" to 2))
 }

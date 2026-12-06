@@ -12,7 +12,6 @@ import java.io.File
 import java.util.zip.ZipFile
 import javax.imageio.ImageIO
 
-/** The whole flow with a fake AniList and fake downloads: titles/ids to a zip on disk. */
 class CharacterDictionaryBuilderTest {
     private fun fixture(name: String) = CharacterDictionaryBuilderTest::class.java.getResource("/kumahub/chardict/$name")!!.readText()
 
@@ -28,7 +27,6 @@ class CharacterDictionaryBuilderTest {
         return ByteArrayOutputStream().also { ImageIO.write(img, "png", it) }.toByteArray()
     }
 
-    /** AniList with Shokugeki (two character pages) as MANGA 20954 and ANIME 21; media 999 is not found. */
     private class FakeAniList(val pages: List<String>) : AniListTransport {
         val queries = ArrayList<JSONObject>()
         override fun post(body: String): AniListResponse {
@@ -57,7 +55,7 @@ class CharacterDictionaryBuilderTest {
         val dir = tmp()
         try {
             val api = FakeAniList(listOf(fixture("characters-p1.json"), fixture("characters-p2.json")))
-            val downloads = java.util.Collections.synchronizedList(ArrayList<String>()) // two image threads: a plain ArrayList lost an add
+            val downloads = java.util.Collections.synchronizedList(ArrayList<String>())
             val builder = CharacterDictionaryBuilder(
                 images = { url -> downloads.add(url); png(300, 400) },
                 resizer = JvmImageResizer,
@@ -68,18 +66,17 @@ class CharacterDictionaryBuilderTest {
             val out = File(dir, "kumahon_characters.zip")
             val r = builder.buildForTitles(listOf("Shokugeki no Soma 12"), out)
             assertEquals(listOf(MediaRef(20954, "MANGA")), r.media)
-            assertEquals(4, r.characters) // 1, 2, 3 (no Japanese name: left out of the zip) and 4
+            assertEquals(4, r.characters)
             assertEquals(mapOf("食戟のソーマ (Shokugeki no Soma 12)" to 1), r.skippedNoJapanese)
             assertTrue(r.unresolved.isEmpty() && r.failed.isEmpty())
 
-            // the portraits: each URL once; character 1's and the voice actor's and 2's and 4's
             assertEquals(setOf("https://img.test/c1.png", "https://img.test/va1.png", "https://img.test/c2.png", "https://img.test/c4.png"), downloads.toSet())
             assertEquals(downloads.size, downloads.toSet().size)
 
             ZipFile(out).use { z ->
                 assertEquals(setOf("img/c1.jpg", "img/c1_va.jpg", "img/c2.jpg", "img/c4.jpg"), z.entries().asSequence().map { it.name }.filter { it.startsWith("img/") }.toSet())
                 val img = ImageIO.read(z.getInputStream(z.getEntry("img/c1.jpg")))
-                assertEquals(150, img.width); assertEquals(200, img.height) // 300x400 into 160x200: scaled by height, JPEG
+                assertEquals(150, img.width); assertEquals(200, img.height)
                 val card = JSONArray(String(z.getInputStream(z.getEntry("term_bank_1.json")).readBytes()))
                 val soma = (0 until card.length()).map { card.getJSONArray(it) }.first { it.getString(0) == "幸平創真" }
                 assertTrue("From: 食戟のソーマ (Shokugeki no Soma 12)" in soma.toString(), "the app's title is in the From: line")
@@ -96,13 +93,13 @@ class CharacterDictionaryBuilderTest {
         try {
             val api = FakeAniList(listOf(fixture("characters-p1.json"), fixture("characters-p2.json")))
             val builder = CharacterDictionaryBuilder(
-                images = { null }, // every download fails: no portraits, still a dictionary
+                images = { null },
                 resizer = JvmImageResizer,
                 anilist = AniListCharacters(api, { }, { 0 }), sleep = { },
             )
             val out = File(dir, "x.zip")
             val r = builder.build(listOf(MediaRef(999, "MANGA"), MediaRef(20954, "MANGA"), MediaRef(20954, "MANGA")), out)
-            assertEquals(listOf(MediaRef(20954, "MANGA")), r.media) // the duplicate id once
+            assertEquals(listOf(MediaRef(20954, "MANGA")), r.media)
             assertEquals(setOf(MediaRef(999, "MANGA")), r.failed.keys)
             ZipFile(out).use { z -> assertTrue(z.entries().asSequence().none { it.name.startsWith("img/") }) }
             assertThrows(AniListException::class.java) { builder.build(listOf(MediaRef(999, "MANGA")), File(dir, "y.zip")) }
@@ -119,7 +116,7 @@ class CharacterDictionaryBuilderTest {
             val builder = CharacterDictionaryBuilder(images = { null }, resizer = JvmImageResizer, anilist = AniListCharacters(api, { }, { 0 }), sleep = { })
             val r = builder.buildForTitles(listOf("Shokugeki no Soma", "Nothing Like It"), File(dir, "z.zip"))
             assertEquals(listOf("Nothing Like It"), r.unresolved)
-            val none = builder.buildForTitles(listOf("Nothing Like It"), File(dir, "w.zip")) // nothing resolved: a result, not a throw
+            val none = builder.buildForTitles(listOf("Nothing Like It"), File(dir, "w.zip"))
             assertTrue(none.resolved.isEmpty())
             assertEquals(listOf("Nothing Like It"), none.notFound)
             assertTrue(!File(dir, "w.zip").exists())
@@ -131,7 +128,6 @@ class CharacterDictionaryBuilderTest {
     @Test fun notFoundPlusAllMediaRefusedIsAResultNotAThrow() {
         val dir = tmp()
         try {
-            // Shokugeki resolves to 20954, but every characters query is refused
             val inner = FakeAniList(emptyList())
             val api = object : AniListTransport {
                 override fun post(body: String): AniListResponse =
@@ -156,7 +152,7 @@ class CharacterDictionaryBuilderTest {
         )
         val (bytes, r) = builder.buildForWork(20954, "manga", "kumapie series characters · al:20954 食戟のソーマ")
         assertEquals(listOf(MediaRef(20954, "MANGA")), r.media)
-        assertTrue(api.queries.any { "relations" in it.getString("query") }) // the prequel walk ran
+        assertTrue(api.queries.any { "relations" in it.getString("query") })
         val dir = tmp()
         try {
             val f = File(dir, "w.zip").apply { writeBytes(bytes) }
@@ -170,12 +166,12 @@ class CharacterDictionaryBuilderTest {
     }
 
     @Test fun theJvmResizerFitsTheBoxKeepsSmallImagesAndPassesUndecodableBytesThrough() {
-        val big = JvmImageResizer.resize(png(320, 200)) // wide: scaled by width
+        val big = JvmImageResizer.resize(png(320, 200))
         assertEquals("jpg", big.ext); assertEquals(160, big.width); assertEquals(100, big.height)
         val small = JvmImageResizer.resize(png(50, 60))
-        assertEquals(50, small.width); assertEquals(60, small.height) // never enlarged
-        assertEquals(0xFF.toByte(), small.bytes[0]); assertEquals(0xD8.toByte(), small.bytes[1]) // JPEG
-        val junk = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50) // "RIFF....WEBP": ImageIO can't read it
+        assertEquals(50, small.width); assertEquals(60, small.height)
+        assertEquals(0xFF.toByte(), small.bytes[0]); assertEquals(0xD8.toByte(), small.bytes[1])
+        val junk = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50)
         val r = JvmImageResizer.resize(junk)
         assertEquals("webp", r.ext); assertEquals(0, r.width); assertTrue(r.bytes.contentEquals(junk))
         assertEquals("png", ImageSizes.detectExtension(png(2, 2)))

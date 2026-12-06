@@ -1,9 +1,7 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Stages/TokenStage.cs
 package kumahub.jiten
 
 internal enum class TokenStageGroup { Split, Repair, Combine, Cleanup, Disambiguation }
 
-/** C#'s [Flags] uint enum as Int bit constants (bit 31 makes TextKaratte negative; only bit tests matter). */
 internal object TokenFeatures {
     const val None = 0
     const val Prefix = 1 shl 0
@@ -40,7 +38,6 @@ internal object TokenFeatures {
     const val TextKaratte = 1 shl 31
 }
 
-/** A pipeline stage; candidate stages get the positions the feature scan found for [requiredFeatures]. */
 internal class TokenStage(
     val name: String,
     val group: TokenStageGroup,
@@ -94,10 +91,8 @@ internal object TokenFeatureScanner {
 
             val text = w.text
             if ('ー' in text) f = f or TokenFeatures.LongVowelMark
-            // ッ included: RepairClippedAdjective accepts a katakana sokuon token too
             if (text.isNotEmpty() && (text.last() == 'っ' || text.last() == 'ッ')) f = f or TokenFeatures.EndsWithTsu
 
-            // Only candidate stages need positions; plain rescans skip these string walks
             if (candidates != null) {
                 if (text.endsWith('っ') || text.endsWith("っぱ") || text.endsWith("っぷ") ||
                     (text.length > 3 && text.endsWith("っぷり")))
@@ -125,20 +120,17 @@ internal object TokenFeatureScanner {
                 }
                 if (text.length >= 2 && text.last() == 'っ' && index + 1 < tokens.size && tokens[index + 1].text.length >= 3)
                     addCandidate(TokenFeatures.CompoundBoundaryShape, index)
-                // A stranded okurigana leaves the stem tagged Noun or Verb (探[Noun]|しっス vs 捜[Verb]|しっ|ス)
                 if (text.length == 1 && JapaneseTextHelper.isKanji(text[0]) &&
                     (w.partOfSpeech == PartOfSpeech.Noun || w.partOfSpeech == PartOfSpeech.CommonNoun ||
                         w.partOfSpeech == PartOfSpeech.Verb))
                     addCandidate(TokenFeatures.SingleKanjiNoun, index)
             }
-            // って fused inside a token after mora theft (ケン|カって, 寒|さって) also feeds RepairQuotativeTte
             if (text.length >= 3 && (text[0] in 'ぁ'..'ゖ' || text[0] in 'ァ'..'ヺ' || text[0] in '一'..'鿿') && "って" in text)
                 f = f or TokenFeatures.EndsWithTsu
 
             when (text) {
                 "たん" -> if (w.partOfSpeech == PartOfSpeech.Suffix) f = f or TokenFeatures.TextTanSuffix
                 "たんか" -> if (w.partOfSpeech == PartOfSpeech.Noun) f = f or TokenFeatures.TextTanka
-                // たか mis-tokenised as 鷹/高 (言い過ぎ|たか) is past た + か, handled by the same repair stage
                 "たか" -> if (w.partOfSpeech == PartOfSpeech.Noun) f = f or TokenFeatures.TextTanka
                 "はさ" -> if (w.partOfSpeech == PartOfSpeech.Noun) f = f or TokenFeatures.TextHasa
                 "たわけ" -> f = f or TokenFeatures.TextTawake
@@ -149,18 +141,14 @@ internal object TokenFeatureScanner {
                 "らん" -> f = f or TokenFeatures.TextRan
                 "からって" -> f = f or TokenFeatures.TextKaratte
                 "さっ" -> f = f or TokenFeatures.TextSakki
-                // 飛ばし heads the counter-compound 段飛ばし; RepairDanTobashi re-checks the numeral+段 head
                 "飛ばし" -> f = f or TokenFeatures.TextTobashi
-                // The emphatic prefix ど arrives as Adverb (truncated どう); CombinePrefixes re-checks precisely
                 "ど" -> if (w.partOfSpeech == PartOfSpeech.Adverb) f = f or TokenFeatures.Prefix
             }
 
             if (w.dictionaryForm == "切る") f = f or TokenFeatures.DictKiru
-            // Superset: RepairIntensifierKaeru splits only OOV X返る, not entries like 静まり返る
             if (w.partOfSpeech == PartOfSpeech.Verb && w.normalizedForm.endsWith("返る")) f = f or TokenFeatures.VerbKaeru
             if (w.partOfSpeech == PartOfSpeech.Adverb && text.length >= 2 && text.last() == 'と') f = f or TokenFeatures.AdverbEndsTo
 
-            // Cheap superset of CollapseReduplicatedMimetic's 3+ unit runs, alone (ごろごろごろ) or across tokens (ごろごろ|ごろ)
             if ((f and TokenFeatures.KanaRepetition) == 0 && isUnitRepetition(text)) {
                 if (text.length >= 6 || (prevText.length >= 2 && isUnitRepetition(prevText) &&
                         prevText[0] == text[0] && prevText[1] == text[1]))
@@ -180,7 +168,6 @@ internal object TokenFeatureScanner {
         return f
     }
 
-    /** Kana text repeating its leading 2-char unit (ごろごろ); a cheap superset the consuming stage re-checks. */
     private fun isUnitRepetition(s: String): Boolean {
         if (s.length < 2 || (s.length and 1) != 0) return false
         for (i in s.indices) {

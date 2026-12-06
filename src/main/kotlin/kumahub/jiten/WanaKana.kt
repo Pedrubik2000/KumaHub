@@ -1,12 +1,5 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): stands in for the WanaKana-net NuGet
-// package (WanaKanaShaapu) that Jiten.Core/JapaneseTextHelper.cs and Jiten.Parser call.
 package kumahub.jiten
 
-/**
- * The WanaKana calls Jiten makes, for kana/kanji input (WanaKana JS v5 semantics). Romaji is not converted: where
- * WanaKana would run toKana (all romaji, or kana mixed with romaji) the text is only lower-cased (JMdict/JMnedict forms
- * hold no ASCII letters; toKana would also turn romaji into kana). tools/kumapie/jiten_lexicon.py mirrors [toHiragana] for the lookup keys: change both together.
- */
 object WanaKana {
     private const val HIRAGANA_START = 0x3041
     private const val HIRAGANA_END = 0x3096
@@ -14,7 +7,6 @@ object WanaKana {
     private const val KATAKANA_END = 0x30FC
     private const val LONG_DASH = 'ー'
 
-    /** The vowel kana a following ー becomes (オー -> おう: the o-row lengthens with う, as WanaKana does). */
     private val LONG_VOWEL = HashMap<Char, Char>().apply {
         for (c in "あかさたなはまやらわがざだばぱぁゃゎ") put(c, 'あ')
         for (c in "いきしちにひみりぎじぢびぴぃゐ") put(c, 'い')
@@ -23,7 +15,6 @@ object WanaKana {
         for (c in "おこそとのほもよろをごぞどぼぽぉょ") put(c, 'う')
     }
 
-    /** WanaKana-net throws here (no vowel for ッ, ン, ヷ...); JapaneseTextHelper catches it. */
     class NoVowelException(text: String) : IllegalStateException("no vowel before ー in $text")
 
     fun isCharKatakana(c: Char) = c.code in KATAKANA_START..KATAKANA_END
@@ -34,13 +25,11 @@ object WanaKana {
         c.code in 0x012A..0x012B || c.code in 0x014C..0x014D || c.code in 0x016A..0x016B ||
         c.code in 0x2018..0x2019 || c.code in 0x201C..0x201D
 
-    /** Non-empty and every char katakana (ァ..ー, so ・ and ー count). */
     fun isKatakana(s: String) = s.isNotEmpty() && s.all(::isCharKatakana)
     fun isHiragana(s: String) = s.isNotEmpty() && s.all(::isCharHiragana)
     fun isKana(s: String) = s.isNotEmpty() && s.all(::isCharKana)
     fun isKanji(s: String) = s.isNotEmpty() && s.all(::isCharKanji)
 
-    /** Throws [NoVowelException] where WanaKana-net throws (a ー it can't expand when [convertLongVowelMark]). */
     fun toHiragana(input: String, convertLongVowelMark: Boolean = true): String {
         val hira = katakanaToHiragana(input, convertLongVowelMark)
         return if (runsToKana(input)) hira.lowercase() else hira
@@ -53,7 +42,6 @@ object WanaKana {
         return sb.toString()
     }
 
-    /** isRomaji(input) or isMixed(input): kana and romaji together (kanji alone don't count). */
     private fun runsToKana(input: String) =
         input.isNotEmpty() && (input.all(::isCharRomaji) || (input.any(::isCharKana) && input.any(::isCharRomaji)))
 
@@ -62,7 +50,6 @@ object WanaKana {
         var prev = '\u0000'
         for ((i, c) in input.withIndex()) {
             when {
-                // ・, a leading ー and ヶヵ (kana used as symbols) pass through untouched
                 c == '・' || (c == LONG_DASH && i < 1) || c == 'ヶ' || c == 'ヵ' -> sb.append(c)
                 convertLongVowelMark && prev != '\u0000' && c == LONG_DASH ->
                     sb.append(LONG_VOWEL[prev] ?: throw NoVowelException(input))

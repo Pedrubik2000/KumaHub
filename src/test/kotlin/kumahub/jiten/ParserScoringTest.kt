@@ -6,7 +6,6 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Paths
 
-/** ParserScoring.kt checks; needs KUMAPIE_JITEN_LEXICON and KUMAPIE_SUDACHI_DIC (see JitenParserCasesTest). */
 class ParserScoringTest {
     @Test fun compoundsAndHints() {
         val lexiconFile = System.getenv("KUMAPIE_JITEN_LEXICON")?.let(::File)
@@ -24,7 +23,6 @@ class ParserScoringTest {
         assertEquals(0, m?.startIndex)
         assertEquals("役に立つ", m?.dictionaryForm)
 
-        // Partial hint ({開'あ}く) gets the okurigana appended.
         val hint = parser.findMatchingHint(arrayOf(FuriganaHint(5, 1, "あ")), w("開く", PartOfSpeech.Verb, start = 5))
         assertEquals(FuriganaHint(5, 2, "あく"), hint)
     }

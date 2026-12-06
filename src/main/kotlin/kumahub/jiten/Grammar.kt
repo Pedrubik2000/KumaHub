@@ -1,35 +1,32 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Grammar/TransitionRule.cs,
-// TransitionRuleEngine.cs, TransitionRuleSets.cs
 package kumahub.jiten
 
 import kumahub.jiten.MatchCondition as M
 import kumahub.jiten.PartOfSpeech as P
 import kumahub.jiten.ScoringCondition as S
 
-// TransitionRule.cs
 
 internal enum class ViolationAction { None, RemoveCurrent, MergeWithPrevious, ReclassifyCurrentAsNoun, RequestResegmentation }
 
 internal enum class MatchCondition {
-    IsVerbOnlyAux,       // Auxiliary with DictionaryForm in VerbOnlyAuxDictForms
-    IsVerbOrAdjAux,      // Auxiliary with DictionaryForm in VerbOrAdjAuxDictForms
-    IsVerbAttachingAux,  // IsVerbOnlyAux || IsVerbOrAdjAux (for leading-strip rule)
-    IsCounter,           // PartOfSpeech == Counter || (Suffix with Counter section)
-    IsSentenceInitial,   // Index == 0
-    PrevIsVerbOrAux,             // Prev.PartOfSpeech is Verb or Auxiliary
-    PrevIsVerbAuxIAdjOrSfp,      // Prev.PartOfSpeech is Verb, Auxiliary, IAdjective, or sentence-ending particle
-    IsNotEmphaticSfp,            // Current.Text is not the emphatic ぞ/ぜ (they never merge)
-    PrevIsNumericOrNoun, // Prev.PartOfSpeech is Numeral, Noun, CommonNoun, Pronoun, or Name
-    PrevExists,          // Prev != null
-    IsSentenceEndingParticle, // PartOfSpeech == Particle && Section == SentenceEndingParticle
-    NextIsContentWord,   // Next.PartOfSpeech is a content-bearing POS (noun/verb/adj/adverb/etc.)
-    IsPrefix,            // PartOfSpeech == Prefix
-    IsSentenceFinal,     // Index == Count - 1
-    NextIsParticle,      // Next.PartOfSpeech == Particle
-    IsSuffix,            // PartOfSpeech == Suffix
-    IsStrictCaseMarkingParticle, // Particle with DictionaryForm in StrictCaseMarkingParticles (が/を/へ)
-    NextIsNotQuotative, // Next token text does NOT start with quotative と (excludes embedded question patterns like かというと)
-    PrevIsSfpValidHost, // Prev is Auxiliary/Particle, or a plain-form Verb/IAdjective (prohibitive えぐるな, exclamatory 欲しいな)
+    IsVerbOnlyAux,
+    IsVerbOrAdjAux,
+    IsVerbAttachingAux,
+    IsCounter,
+    IsSentenceInitial,
+    PrevIsVerbOrAux,
+    PrevIsVerbAuxIAdjOrSfp,
+    IsNotEmphaticSfp,
+    PrevIsNumericOrNoun,
+    PrevExists,
+    IsSentenceEndingParticle,
+    NextIsContentWord,
+    IsPrefix,
+    IsSentenceFinal,
+    NextIsParticle,
+    IsSuffix,
+    IsStrictCaseMarkingParticle,
+    NextIsNotQuotative,
+    PrevIsSfpValidHost,
 }
 
 internal data class TransitionRule(
@@ -142,10 +139,6 @@ internal class ScoringRule(
     }
 }
 
-/**
- * C#'s ScoringWindow holds a FormCandidate; the rules only read its word, form and deconjugation form, so those are the
- * fields (the secondary constructor takes the FormCandidate, as C# does).
- */
 internal data class ScoringWindow(
     val candidateWord: JmDictWord,
     val candidateForm: JmDictWordForm,
@@ -163,19 +156,15 @@ internal data class ScoringWindow(
     ) : this(candidate.word, candidate.form, candidate.deconjForm, prevMask, hasPrev, prevText, nextMask, hasNext, nextText)
 }
 
-// TransitionRuleEngine.cs
 
 internal object TransitionRuleEngine {
     private val LeadingStripRules: List<TransitionRule> =
         TransitionRuleSets.HardRules.filter { it.id == "leading-aux-strip" || it.id == "particle-at-sentence-start" }
 
-    // Pass-2 rules keep their declaration order: break-on-first-match makes order load-bearing.
     private val ContextHardRules: List<TransitionRule> =
         TransitionRuleSets.HardRules.filter { it.id != "leading-aux-strip" && it.id != "particle-at-sentence-start" }
 
-    /** Diagnostics are left out (C#'s optional ParserDiagnostics argument). */
     fun applyHardRules(words: MutableList<SentenceWord>, hasLookup: (String) -> Boolean) {
-        // Loops because removing index 0 exposes a new index 0.
         var leadingRemoved: Boolean
         do {
             leadingRemoved = false
@@ -190,7 +179,6 @@ internal object TransitionRuleEngine {
             }
         } while (leadingRemoved)
 
-        // Backwards so merges and removals never shift unvisited indices.
         for (i in words.indices.reversed()) {
             val window = buildWindow(words, i)
             for (rule in ContextHardRules) {
@@ -202,7 +190,6 @@ internal object TransitionRuleEngine {
         }
     }
 
-    // Empty ValidIf means never valid.
     private fun isValidState(w: TokenWindow, validIf: Array<M>): Boolean {
         if (validIf.isEmpty()) return false
         return matchesAll(w, validIf)
@@ -253,7 +240,6 @@ internal object TransitionRuleEngine {
                     w.current.partOfSpeech == P.Particle &&
                         w.current.dictionaryForm in TransitionRuleSets.StrictCaseMarkingParticles
                 M.NextIsNotQuotative -> w.next == null || !w.next.text.startsWith("という")
-                // Plain predicate + よ/ね is valid only before a vocative (やべえよ母ちゃん), not run-on text (食べるよ明日).
                 M.PrevIsSfpValidHost -> {
                     val prev = w.prev
                     val prevPlain = prev != null && prev.text == prev.dictionaryForm
@@ -262,7 +248,6 @@ internal object TransitionRuleEngine {
                         (w.current.text == "か" && prevPos == P.Verb && prevPlain) ||
                         ((w.current.text == "よ" || w.current.text == "ね") &&
                             (prevPos == P.Verb || prevPos == P.IAdjective) && prevPlain && isVocativeFollower(w.next)) ||
-                        // Clause-initial noun + よ is the vocative (主よ, 神よ); merging it fabricates a verb (主る).
                         (w.current.text == "よ" && w.index == 1 &&
                             (prevPos == P.Noun || prevPos == P.CommonNoun || prevPos == P.Pronoun || prevPos == P.Name))
                 }
@@ -324,10 +309,8 @@ internal object TransitionRuleEngine {
         return TokenWindow(prev, words[i].word, next, i, words.size)
     }
 
-    // ContextMatch must read only prev/next/position fields, so its mask is per token; rules past 64 evaluate live.
     private const val MaskCapacity = 64
 
-    /** C#'s ulong mask as Long (bit r = soft rule r). */
     fun computeContextApplicableMask(
         prevMask: Int, hasPrev: Boolean, prevText: String?,
         nextMask: Int, hasNext: Boolean, nextText: String?,
@@ -392,7 +375,6 @@ internal object TransitionRuleEngine {
         val nextText: String?,
         val candidateIsSuruNounVal: Boolean = false,
         val candidateHasHonorificRegister: Boolean = false,
-        // True by default: the prefilter has no candidate, so deconjugation-dependent rules must stay applicable.
         val candidateHasVolitionalChainVal: Boolean = true,
         val candidateIsInfinitiveVal: Boolean = true,
     ) {
@@ -506,7 +488,6 @@ internal object TransitionRuleEngine {
     }
 }
 
-// TransitionRuleSets.cs
 
 internal object TransitionRuleSets {
     val VerbOnlyAuxDictForms: Set<String> = hashSetOf("られる", "れる", "せる", "させる", "たい", "たがる", "ます")
@@ -520,7 +501,6 @@ internal object TransitionRuleSets {
 
     val CaseMarkingParticles: Set<String> = hashSetOf("が", "を", "に", "で", "へ")
 
-    // Never sentence-initial; で is left out because conjunctive で can open a sentence.
     val StrictCaseMarkingParticles: Set<String> = hashSetOf("が", "を", "へ")
 
     val CopulaForms: Set<String> = hashSetOf("だ", "です", "である")
@@ -537,7 +517,6 @@ internal object TransitionRuleSets {
 
     val SuruForms: Set<String> = hashSetOf("する", "した", "して", "し", "される", "させる")
 
-    // Volitional とする "try to" forces the volitional reading (走り出そうと = 走り出す, not 走り出る + そう).
     val VolitionalToVerbForms: Set<String> = hashSetOf(
         "とする", "として", "とした", "としている", "としていた", "とすれば", "としたら", "と思う", "と思った",
     )
@@ -548,25 +527,19 @@ internal object TransitionRuleSets {
 
     val NounSuffixes: Set<String> = hashSetOf("的", "性", "化", "中", "用", "式", "風")
 
-    // A nearby resolved contextWordId boosts the target verb over its homophones.
     val NounVerbCollocations: Map<Int, Pair<Int, Int>> = hashMapOf(
-        1172400 to (1444150 to 30), // 嘘 → 吐く (to tell a lie), not 点く/付く
-        1597190 to (1444150 to 30), // ため息 → 吐く (to sigh), not 付く
-        1371260 to (1229610 to 30), // 水 → 汲む (to draw water), not 組む
+        1172400 to (1444150 to 30),
+        1597190 to (1444150 to 30),
+        1371260 to (1229610 to 30),
     )
 
-    // A next-token surface in NextAnchors boosts the target wordId over a higher-priority homograph.
     val ForwardAnchorBoosts: Map<Int, Pair<Array<String>, Int>> = linkedMapOf(
-        // 一分前 = いっぷん "one minute", not the news-ranked いちぶ "one tenth" (1166270).
         1166290 to (arrayOf("前", "後", "ぐらい", "くらい", "ほど", "経つ", "経った", "経って") to 40),
     )
 
-    // Pass-2 prefilter keeps a confident token rescorable when an anchor could flip its homograph.
     val ForwardAnchorSurfaces: Set<String> = ForwardAnchorBoosts.values.flatMap { it.first.asList() }.toHashSet()
 
-    // A nominal previous token boosts the target wordId over a higher-priority homograph of the surface.
     val PrevNominalBoosts: Map<Int, Pair<String, Int>> = linkedMapOf(
-        // NといいNといい "both N and N" follows a nominal; the wish 〜といい (2872982) follows a predicate.
         2844736 to ("といい" to 40),
     )
 
@@ -580,7 +553,6 @@ internal object TransitionRuleSets {
         rule("noun-copula-synergy",
             arrayOf(S.CandidateIsNounLike, S.CandidateIsNotHonorific, S.CandidateIsNotName), arrayOf(S.NextIsCopula), 65),
         rule("na-adj-connector-synergy", arrayOf(S.CandidateIsNaAdj), arrayOf(S.NextIsNaConnector), 30),
-        // Must outweigh noun-particle-synergy (+40) from the same に (露になった = あらわ, not dew).
         rule("na-adj-ni-adverbial-synergy", arrayOf(S.CandidateIsNaAdj), arrayOf(S.NextIsNiParticle), 65),
         rule("adverb-verb-synergy", arrayOf(S.CandidateIsAdverb), arrayOf(S.NextIsVerbOrIAdj), 20),
         rule("verb-aux-synergy", arrayOf(S.CandidateIsAuxiliary), arrayOf(S.PrevIsVerbOrIAdj), 20),
@@ -593,7 +565,6 @@ internal object TransitionRuleSets {
             arrayOf(S.CandidateIsParticle, S.CandidateIsNotNounLike), arrayOf(S.NextIsParticle), -20),
         rule("no-da-synergy", arrayOf(S.CandidateIsNoParticle), arrayOf(S.PrevIsVerbAuxOrIAdj, S.NextIsCopula), 25),
         rule("predicate-explanatory-n-synergy", arrayOf(S.CandidateIsPredicateHost), arrayOf(S.NextIsExplanatoryN), 25),
-        // Must outbid a top-priority noun homograph plus its ruby prior (第二話: counter わ beats はなし).
         rule("numeral-counter-cohesion", arrayOf(S.CandidateIsCounter), arrayOf(S.PrevIsNumeral), 60),
         rule("orphan-counter-penalty",
             arrayOf(S.CandidateIsCounter, S.CandidateIsNotNounLike), arrayOf(S.PrevIsNotNumericLike), -30),
@@ -603,7 +574,6 @@ internal object TransitionRuleSets {
         rule("adv-to-to-synergy", arrayOf(S.CandidateIsAdvTo), arrayOf(S.NextIsToParticle), 25),
         rule("verb-te-form-aux-synergy", arrayOf(S.CandidateIsVerb), arrayOf(S.NextIsTeFormAux), 25),
         rule("noun-no-noun-synergy", arrayOf(S.CandidateIsNounLike), arrayOf(S.PrevIsNoParticle), 20),
-        // A 連用形 never follows genitive の (子供たちの群れ is the noun); real noun+verb compounds are fused upstream.
         rule("genitive-infinitive-penalty",
             arrayOf(S.CandidateIsVerb, S.CandidateIsInfinitiveOrImperative), arrayOf(S.PrevIsNoParticle), -60),
         rule("noun-adjacent-infinitive-penalty",
@@ -645,7 +615,6 @@ internal object TransitionRuleSets {
             arrayOf(M.IsVerbOrAdjAux), arrayOf(M.PrevIsVerbAuxIAdjOrSfp), ViolationAction.MergeWithPrevious),
         TransitionRule("counter-must-follow-numberlike",
             arrayOf(M.IsCounter), arrayOf(M.PrevExists, M.PrevIsNumericOrNoun), ViolationAction.ReclassifyCurrentAsNoun),
-        // Plain predicates host an SFP in unpunctuated speech (欲しいな); ぞ/ぜ never merge (出るぞ無名！).
         TransitionRule("sfp-must-be-near-clause-end",
             arrayOf(M.IsSentenceEndingParticle, M.IsNotEmphaticSfp, M.NextIsContentWord, M.NextIsNotQuotative),
             arrayOf(M.PrevIsSfpValidHost), ViolationAction.MergeWithPrevious),
@@ -655,7 +624,6 @@ internal object TransitionRuleSets {
             arrayOf(M.IsPrefix, M.NextIsParticle), emptyArray(), ViolationAction.ReclassifyCurrentAsNoun),
         TransitionRule("suffix-must-follow-content",
             arrayOf(M.IsSuffix, M.IsSentenceInitial), emptyArray(), ViolationAction.ReclassifyCurrentAsNoun),
-        // A following content word makes it a valid fragment start (がいないと).
         TransitionRule("particle-at-sentence-start",
             arrayOf(M.IsSentenceInitial, M.IsStrictCaseMarkingParticle), arrayOf(M.NextIsContentWord),
             ViolationAction.RemoveCurrent),

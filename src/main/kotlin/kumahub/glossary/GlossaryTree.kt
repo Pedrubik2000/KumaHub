@@ -3,16 +3,9 @@ package kumahub.glossary
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * A dictionary entry's glossary (Yomitan structured content) as a tree each app draws with its own native views, no
- * HTML, no WebView, no dictionary CSS. Blocks stack; a [Para]'s inlines flow (one AnnotatedString each). Roles are the
- * dictionary's `data.content` (Jitendex: "sense-group", "example-sentence", "forms", "attribution", ...), so an app can
- * style or hide a part by role. Same size limits as [GlossaryNodes] (a huge entry ends in "…").
- */
 object GlossaryTree {
     sealed interface Inline
 
-    /** [reading]: furigana over [text] (ruby). [link]: a word to look up (form-of target, an `a` element's href). */
     data class Text(
         val text: String,
         val bold: Boolean = false,
@@ -25,10 +18,8 @@ object GlossaryTree {
         val link: String? = null,
     ) : Inline
 
-    /** A pill: part of speech, field, usage note. [code] = the dictionary's short code (adj-no), [title] its long form. */
     data class Tag(val text: String, val title: String? = null, val code: String? = null) : Inline
 
-    /** A picture from the dictionary's files ([path] inside its folder). [em]: sized in em (an EPWING letter drawn as an image). */
     data class Img(val path: String, val width: Double? = null, val height: Double? = null, val em: Boolean = false, val title: String? = null) : Inline
 
     data object Break : Inline
@@ -39,17 +30,14 @@ object GlossaryTree {
         val text: String get() = inlines.joinToString("") { when (it) { is Text -> it.text; is Tag -> it.text; Break -> "\n"; is Img -> "" } }
     }
 
-    /** A part with a role; [summary] + [open] when it folds (details). */
     data class Box(val role: String?, val blocks: List<Block>, val summary: Para? = null, val open: Boolean = true) : Block
 
-    /** [Item.marker]: the dictionary's own marker ("①"), else the app numbers (ordered) or bullets the items. */
     data class ListBlock(val ordered: Boolean, val items: List<Item>, val role: String? = null) : Block
     data class Item(val blocks: List<Block>, val marker: String? = null)
 
     data class Table(val rows: List<List<Cell>>, val role: String? = null) : Block
     data class Cell(val blocks: List<Block>, val header: Boolean = false, val colSpan: Int = 1, val rowSpan: Int = 1)
 
-    /** One dictionary's glossary items (the raw JSON array hoshidicts returns); several items = an ordered list. */
     fun parse(raw: String, budget: GlossaryNodes.Budget = GlossaryNodes.Budget()): List<Block> {
         val b = Builder(budget)
         val a = runCatching { JSONArray(raw) }.getOrNull() ?: return b.blocks(raw, Style())
@@ -58,17 +46,15 @@ object GlossaryTree {
         return if (budget.cut) out + Para(listOf(Text("…"))) else out
     }
 
-    /** "N senses" of a parsed glossary: Jitendex's sense groups, else the items of a several-item glossary, else 1. */
     fun senses(blocks: List<Block>): Int {
         val top = blocks.firstOrNull() as? ListBlock ?: return 1
         return when {
             top.role == "sense-groups" -> top.items.count { (it.blocks.singleOrNull() as? Box)?.role == "sense-group" }.coerceAtLeast(1)
-            top.role == null && top.ordered && blocks.size <= 2 -> top.items.size // parse's list of items (+ a cut "…")
+            top.role == null && top.ordered && blocks.size <= 2 -> top.items.size
             else -> 1
         }
     }
 
-    /** The first meaning line (a collapsed dictionary's header), "" when it has none. */
     fun firstMeaning(raw: String): String = GlossaryNodes.meaningLines(GlossaryNodes.build(raw)).firstOrNull().orEmpty()
 
     private val PILL = Regex("(?i)part-?of-?speech|^pos\$|tag")
@@ -92,7 +78,7 @@ object GlossaryTree {
         fun blocks(node: Any?, st: Style, item: Boolean = false, depth: Int = 0): List<Block> {
             val out = Out()
             if (item && node is JSONArray && node.length() == 2 && node.opt(0) is String && node.opt(1) is JSONArray) {
-                val rules = node.getJSONArray(1) // a form-of item: [dictionary form, [inflection rules]]
+                val rules = node.getJSONArray(1)
                 text(out, (0 until rules.length()).joinToString(", ") { rules.optString(it) } + " of ", st)
                 text(out, node.getString(0), st.copy(link = node.getString(0)))
             } else walk(node, st, out, depth)
@@ -155,14 +141,14 @@ object GlossaryTree {
                     val kids = list(child)
                     val sum = kids.firstOrNull { it is JSONObject && it.optString("tag") == "summary" }
                     val summary = sum?.let { blocks((it as JSONObject).opt("content"), st.copy(bold = true), depth = d).filterIsInstance<Para>().firstOrNull() }
-                    out.block(Box(role, kids.filter { it !== sum }.flatMap { blocks(it, st, depth = d) }, summary, summary == null || node.optBoolean("open", false))) // no title = nothing to open it by: open
+                    out.block(Box(role, kids.filter { it !== sum }.flatMap { blocks(it, st, depth = d) }, summary, summary == null || node.optBoolean("open", false)))
                 }
                 in BLOCKS -> {
                     val inner = blocks(child, st.copy(bold = st.bold || tag == "th" || tag == "summary"), depth = d)
                     out.flush()
                     if (role != null) out.blocks += Box(role, inner) else out.blocks += inner
                 }
-                else -> walk(child, st, out, d) // span and unknown tags: inline, with their style
+                else -> walk(child, st, out, d)
             }
         }
 
@@ -186,7 +172,6 @@ object GlossaryTree {
             bs.takeIf { it.isNotEmpty() }?.let { Item(it, marker) }
         }
 
-        /** Every tr under the table (thead / tbody / tfoot are only wrappers). */
         private fun rows(child: Any?, st: Style, depth: Int): List<List<Cell>> = list(child).flatMap { k ->
             val o = k as? JSONObject ?: return@flatMap emptyList()
             when (o.optString("tag")) {

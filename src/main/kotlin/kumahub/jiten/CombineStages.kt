@@ -1,4 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Stages/MorphologicalAnalyser.CombineStages.cs
 package kumahub.jiten
 
 internal fun MorphologicalAnalyser.combineInflections(words: MutableList<WordInfo>): MutableList<WordInfo> {
@@ -46,17 +45,14 @@ internal fun MorphologicalAnalyser.combineInflections(words: MutableList<WordInf
                 nextWord.hasPartOfSpeechSection(PartOfSpeechSection.Dependant) ||
                 nextWord.hasPartOfSpeechSection(PartOfSpeechSection.PossibleDependant)
 
-            // Sudachi tags やれ as an interjection; after a て-form it is auxiliary やる's imperative.
             if (!isValidPart && nextWord.text == "やれ" && nextWord.partOfSpeech == PartOfSpeech.Interjection &&
                 currentWord.text.endsWith('て'))
                 isValidPart = true
 
-            // Sudachi tags colloquial ねえ (ない) as the noun 姉; after a て/で-form it is the negative.
             if (!isValidPart && nextWord.text == "ねえ" && nextWord.partOfSpeech == PartOfSpeech.Noun &&
                 (currentWord.text.endsWith('て') || currentWord.text.endsWith('で')))
                 isValidPart = true
 
-            // Steals そう from そうだ/そうか when it forms a valid inflection (新しそうだ → 新しそう + だ).
             if (!isValidPart && (nextWord.text == "そうだ" || nextWord.text == "そうか")) {
                 val stealCandidate = currentWord.text + "そう"
                 val stealHiragana = KanaNormalizer.normalize(KanaConverter.toHiragana(stealCandidate))
@@ -84,12 +80,10 @@ internal fun MorphologicalAnalyser.combineInflections(words: MutableList<WordInf
                         partOfSpeech = if (remainder == "だ") PartOfSpeech.Auxiliary else PartOfSpeech.Particle
                         reading = remainder
                     }
-                    // i is not advanced: the remainder is processed as its own token by the outer loop.
                     break
                 }
             }
 
-            // Sudachi tags なさそう as NaAdjective, failing isValidPart, yet it attaches to the negative stem (食べなさそう).
             if (!isValidPart && nextWord.dictionaryForm == "なさそう") {
                 val stealCandidate = currentWord.text + nextWord.text
                 val stealHiragana = KanaNormalizer.normalize(KanaConverter.toHiragana(stealCandidate))
@@ -116,7 +110,6 @@ internal fun MorphologicalAnalyser.combineInflections(words: MutableList<WordInf
                 }
             }
 
-            // Kansai negative せん (しない) is tagged noun/prefix by Sudachi; after a suru base it inflects (卑下せん).
             if (!isValidPart && nextWord.text == "せん" &&
                 currentWord.hasPartOfSpeechSection(PartOfSpeechSection.PossibleSuru))
                 isValidPart = true
@@ -135,7 +128,6 @@ internal fun MorphologicalAnalyser.combineInflections(words: MutableList<WordInf
                 (lookup == null || lookup(currentDictForm) ||
                     (currentNormForm != currentDictForm && lookup(currentNormForm)))
 
-            // Noun + す before べき is する+べき (帰投 + すべき), not a short causative; godan -す verbs (愛す) still merge.
             if (scenarioAMatch && currentPOS == PartOfSpeech.Noun && nextWord.text == "す" &&
                 i + 2 < wordInfos.size &&
                 (wordInfos[i + 2].text == "べき" || wordInfos[i + 2].dictionaryForm == "べし") &&
@@ -171,7 +163,6 @@ internal fun MorphologicalAnalyser.combineInflections(words: MutableList<WordInf
                         newDictForm = currentDictForm + "する"
                         currentPOS = PartOfSpeech.Verb
                     }
-                    // C# has an empty branch here for IAdjective + suffix さ.
                 }
             } else if (currentPOS == PartOfSpeech.Noun &&
                 currentWord.hasPartOfSpeechSection(PartOfSpeechSection.PossibleVerbSuruNoun)) {
@@ -253,7 +244,6 @@ private fun findEndingWith(forms: List<DeconjugationForm>, suffix: String): Deco
 private fun shouldStopMerging(
     currentWord: WordInfo, nextWord: WordInfo, wordInfos: List<WordInfo>, i: Int, currentPOS: PartOfSpeech,
 ): Boolean {
-    // Negative stem な may merge before すぎる (わからなすぎる).
     var isNegativeStemBeforeDependant = false
     if (nextWord.text == "な" && nextWord.partOfSpeech == PartOfSpeech.Auxiliary && nextWord.dictionaryForm == "ない" &&
         i + 2 < wordInfos.size) {
@@ -267,10 +257,8 @@ private fun shouldStopMerging(
     if (nextWord.text in setOf("は", "よ", "し", "を", "が", "か", "ください", "かな")) return true
     if (nextWord.text == "な" && !isNegativeStemBeforeDependant) return true
 
-    // Standalone よう is always 様; volitional よう arrives inside the verb token.
     if (nextWord.text == "よう" && nextWord.dictionaryForm == "よう") return true
 
-    // いけ after ちゃ/じゃ/きゃ/にゃ is obligation/prohibition, not a compound.
     if (nextWord.dictionaryForm == "いける" &&
         (currentWord.text.endsWith("ちゃ") || currentWord.text.endsWith("じゃ") ||
             currentWord.text.endsWith("きゃ") || currentWord.text.endsWith("にゃ")))
@@ -280,18 +268,14 @@ private fun shouldStopMerging(
 
     val isTte = nextWord.text == "って" && nextWord.dictionaryForm == "って"
 
-    // An imperative has no te-form, so a following って is quotative (来い|って).
     if (isTte && currentWord.isImperative) return true
 
-    // って before ん/んだ/んです is quotative, not te-form.
     if (nextWord.text == "って" && i + 2 < wordInfos.size &&
         wordInfos[i + 2].text in setOf("ん", "んだ", "んです"))
         return true
 
-    // Quotative って stays split before a kanji or kana quote verb (かな+って+思ったら); つか+って+ください re-merges.
     if (isTte && i + 2 < wordInfos.size && isQuoteTakingVerb(wordInfos[i + 2])) return true
 
-    // って before a noun, punctuation or end (なくなった+って+話) is quotative; re-merging leaves an unresolvable blob.
     if (isTte &&
         (i + 2 >= wordInfos.size ||
             wordInfos[i + 2].partOfSpeech.let {
@@ -299,18 +283,15 @@ private fun shouldStopMerging(
             }))
         return true
 
-    // って before a sentence-ending particle (待つ+って+さ) is quotative; re-merging leaves an unresolvable blob.
     if (isTte && i + 2 < wordInfos.size &&
         wordInfos[i + 2].partOfSpeech == PartOfSpeech.Particle &&
         wordInfos[i + 2].text in setOf("さ", "よ", "ね", "わ", "ぞ", "ぜ"))
         return true
 
-    // Benefactives stay separate (させて|いただきます); the て+貰う deconj rules serve Dependant-path merges only.
     if ((currentWord.text.endsWith('て') || currentWord.text.endsWith('で')) &&
         nextWord.dictionaryForm in setOf("いただく", "頂く", "貰う"))
         return true
 
-    // A verb after an adjective くて starts a new clause (頭が良くて + やりたい).
     if (currentPOS == PartOfSpeech.IAdjective && currentWord.text.endsWith('て') &&
         nextWord.partOfSpeech == PartOfSpeech.Verb)
         return true
@@ -326,7 +307,6 @@ private val PrefixCombineExclusions: Set<String> = hashSetOf("おつもり", "�
 
 private fun isKanjiPrefix(text: String): Boolean = text.isNotEmpty() && JapaneseTextHelper.isKanji(text[0])
 
-// Prefix combine runs before noun compounding: お|母|上 must yield お + 母上, not お母; お+手+紙 → お手紙 is a word.
 private fun MorphologicalAnalyser.completesCompoundWithFollowing(wordInfos: List<WordInfo>, prefixIndex: Int): Boolean {
     val nonName = hasNonNameCompoundLookup
     if (nonName == null || prefixIndex + 2 >= wordInfos.size) return false
@@ -351,7 +331,6 @@ internal fun MorphologicalAnalyser.combinePrefixes(words: MutableList<WordInfo>)
     while (i < wordInfos.size) {
         var currentWord = wordInfos[i]
 
-        // Sudachi tags emphatic ど as Adverb (truncated どう); before an i-adjective it is a prefix (ど偉い).
         val isEmphaticDo = currentWord.text == "ど" && currentWord.partOfSpeech == PartOfSpeech.Adverb &&
             i + 1 < wordInfos.size && wordInfos[i + 1].partOfSpeech == PartOfSpeech.IAdjective
 
@@ -359,7 +338,6 @@ internal fun MorphologicalAnalyser.combinePrefixes(words: MutableList<WordInfo>)
             val nextWord = wordInfos[i + 1]
             val isKanjiPrefix = isKanjiPrefix(currentWord.text)
 
-            // Kanji prefixes (相, 再, 不) may take verbs/adjectives; kana prefixes (お, ご) only nominals.
             val np = nextWord.partOfSpeech
             val isContentWord = np == PartOfSpeech.Noun || np == PartOfSpeech.NaAdjective ||
                 np == PartOfSpeech.Adverb || np == PartOfSpeech.NominalAdjective || np == PartOfSpeech.CommonNoun ||
@@ -384,7 +362,6 @@ internal fun MorphologicalAnalyser.combinePrefixes(words: MutableList<WordInfo>)
                     continue
                 }
 
-                // Inflected verb: 相 + 次い → 相次ぐ; POS kept so CombineInflections and deconjugation still apply.
                 if (np == PartOfSpeech.Verb && nextWord.dictionaryForm.isNotEmpty() &&
                     nextWord.dictionaryForm != nextWord.text) {
                     val dictionaryCombined = currentWord.text + nextWord.dictionaryForm
@@ -402,7 +379,6 @@ internal fun MorphologicalAnalyser.combinePrefixes(words: MutableList<WordInfo>)
                     }
                 }
 
-                // Classical i-adjective: 故 + 無き → 故無い (2112310); IAdjective kept so deconjugation reaches adj-i.
                 if (np == PartOfSpeech.IAdjective && nextWord.normalizedForm.isNotEmpty() &&
                     nextWord.normalizedForm != nextWord.text) {
                     val normalizedCombined = currentWord.text + nextWord.normalizedForm
@@ -419,7 +395,6 @@ internal fun MorphologicalAnalyser.combinePrefixes(words: MutableList<WordInfo>)
                     }
                 }
 
-                // Colloquial surfaces carry the standard form in Reading (古 + くせー reading クサイ → 古くさい).
                 if (nextWord.reading.isNotEmpty()) {
                     val readingHira = KanaConverter.toHiragana(nextWord.reading)
                     if (readingHira != nextWord.text && readingHira != combinedText && !lookup(nextWord.text)) {
@@ -438,7 +413,6 @@ internal fun MorphologicalAnalyser.combinePrefixes(words: MutableList<WordInfo>)
                     }
                 }
 
-                // Re-cuts an unattested next token (相+当腹 → 相当+腹); remainder is a word or one stray kana (おに + ぃ).
                 if (nextWord.text.length >= 2 && combinedText !in PrefixCombineExclusions && !lookup(nextWord.text)) {
                     var partialMatch = false
                     for (len in nextWord.text.length - 1 downTo 1) {
@@ -514,7 +488,6 @@ internal fun MorphologicalAnalyser.combineTte(words: MutableList<WordInfo>): Mut
         currentWord.text.endsWith('っ') && nextWord.text.startsWith('て')
     }
 
-// って + kana いう → っていう (2757880); kanji 言う is "to say" (だって|言う|人) and stays split.
 internal fun MorphologicalAnalyser.combineQuotativeToIu(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val wordInfos = words
     if (wordInfos.size < 2) return wordInfos
@@ -542,7 +515,6 @@ internal fun MorphologicalAnalyser.combineQuotativeToIu(words: MutableList<WordI
             continue
         }
 
-        // Splits って off a volitional (しようって) for っていう; te-form stems (黙って) never end in う-row; bare うって skipped.
         if (i + 1 < wordInfos.size &&
             word.text.length > 3 &&
             word.text.endsWith("って") &&
@@ -575,7 +547,6 @@ internal fun MorphologicalAnalyser.combineQuotativeToIu(words: MutableList<WordI
     return newList ?: wordInfos
 }
 
-// Quotative って follows a う-row kana; a te-form stem never ends in one.
 private fun isQuotativeTteStem(s: String): Boolean = s.isNotEmpty() && s.last() in "うくぐすつぬぶむる"
 
 internal fun MorphologicalAnalyser.combineVerbDependant(words: MutableList<WordInfo>): MutableList<WordInfo> {
@@ -605,7 +576,6 @@ internal fun MorphologicalAnalyser.combineConjunctiveParticle(words: MutableList
 
     for (i in 1 until wordInfos.size) {
         val currentWord = wordInfos[i]
-        // Mutated in place, as in C# (the accumulator's last token, or the input's previous token).
         val previousWord = newList?.last() ?: wordInfos[i - 1]
         var combined = false
 
@@ -627,7 +597,6 @@ internal fun MorphologicalAnalyser.combineConjunctiveParticle(words: MutableList
     return newList ?: wordInfos
 }
 
-// Keep in sync with ShouldStopMerging's list; kana lemmas included since Sudachi tags 言う as いう freely.
 private fun isQuoteTakingVerb(w: WordInfo): Boolean =
     w.dictionaryForm in setOf("思う", "おもう", "言う", "いう", "聞く", "きく", "考える", "感じる")
 
@@ -642,12 +611,10 @@ internal fun MorphologicalAnalyser.combineAuxiliary(words: MutableList<WordInfo>
 
     for (i in 1 until wordInfos.size) {
         val currentWord = wordInfos[i]
-        // Mutated in place, as in C#.
         val previousWord = newList?.last() ?: wordInfos[i - 1]
         var combined = false
 
         if (currentWord.partOfSpeech != PartOfSpeech.Auxiliary) {
-            // Copula で keeps DictionaryForm だ after reclassification to Particle; で + ある → である.
             if (previousWord.text == "で" && previousWord.dictionaryForm == "だ" &&
                 (currentWord.dictionaryForm == "ある" || currentWord.dictionaryForm == "有る")) {
                 previousWord.text = "で" + currentWord.text
@@ -672,7 +639,6 @@ internal fun MorphologicalAnalyser.combineAuxiliary(words: MutableList<WordInfo>
                 pp != PartOfSpeech.Verb ||
                 previousWord.hasPartOfSpeechSection(PartOfSpeechSection.PossibleSuru) ||
                 verbDictFormExistsInLookup(previousWord.dictionaryForm, previousWord.normalizedForm, deconj)) &&
-            // A pinned auxiliary (した+んだ) is a repair stage's decision; absorbing it erases the word.
             currentWord.preMatchedWordId == null &&
             currentWord.text != "な" &&
             currentWord.text != "に" &&
@@ -696,7 +662,6 @@ internal fun MorphologicalAnalyser.combineAuxiliary(words: MutableList<WordInfo>
             currentWord.text != "やしない" &&
             currentWord.text != "し" &&
             !(currentWord.text == "って" && previousWord.isImperative) &&
-            // Copula だって before a quote verb is quotative (大袈裟|だって|言いたい); ようって folds for CombineQuotativeToIu.
             !(currentWord.dictionaryForm == "だ" &&
                 currentWord.text.endsWith("って") &&
                 i + 1 < wordInfos.size && isQuoteTakingVerb(wordInfos[i + 1])) &&
@@ -735,7 +700,6 @@ internal fun MorphologicalAnalyser.combineAuxiliary(words: MutableList<WordInfo>
     return newList ?: wordInfos
 }
 
-// Merged only when JMDict attests the compound (逃げ|切った → 逃げ切る), so 紙を切った is untouched.
 private val CompletionAuxVerbs: Set<String> = hashSetOf("切る")
 
 internal fun MorphologicalAnalyser.combineCompletionAuxVerb(words: MutableList<WordInfo>): MutableList<WordInfo> {
@@ -788,7 +752,6 @@ internal fun MorphologicalAnalyser.combineAuxiliaryVerbStem(words: MutableList<W
         val nextWord = wordInfos[i]
         val prev = wordInfos[i - 1]
 
-        // Adjectival suffixes (やすい, にくい) arrive as their stems (やす, にく) and also host そう.
         val isAdjectivalSuffix = prev.partOfSpeech == PartOfSpeech.Suffix && prev.dictionaryForm.endsWith('い')
         if (nextWord.hasPartOfSpeechSection(PartOfSpeechSection.AuxiliaryVerbStem) &&
             nextWord.text != "ように" &&
@@ -836,7 +799,6 @@ internal fun MorphologicalAnalyser.combineSuffix(words: MutableList<WordInfo>): 
         if (isSuffix &&
             (df == "っこ" ||
                 df == "さ" ||
-                // 何|がって is が + って, not 何がる.
                 (df == "がる" && currentWord.partOfSpeech != PartOfSpeech.Pronoun) ||
                 ((df == "ぶり" || df == "振り") &&
                     currentWord.partOfSpeech == PartOfSpeech.IAdjective &&
@@ -857,7 +819,6 @@ internal fun MorphologicalAnalyser.combineSuffix(words: MutableList<WordInfo>): 
             currentWord.endOffset = nextWord.endOffset
             currentWord.reading += nextWord.reading
         }
-        // Sudachi misparses がったり after an adjective stem as an adverb (怖|がったり).
         else if (nextWord.partOfSpeech == PartOfSpeech.Adverb && nextWord.text == "がったり" &&
             currentWord.partOfSpeech == PartOfSpeech.IAdjective &&
             !currentWord.text.endsWith('い') &&
@@ -879,7 +840,6 @@ internal fun MorphologicalAnalyser.combineSuffix(words: MutableList<WordInfo>): 
     return newList
 }
 
-// The base must be a spelling of the surface, not merely a lemma the deconjugator reaches.
 private fun kanjiPreserved(surface: String, baseForm: String): Boolean {
     for (c in surface) if (JapaneseTextHelper.isKanji(c) && baseForm.indexOf(c) < 0) return false
     return true
@@ -892,10 +852,8 @@ internal fun MorphologicalAnalyser.reclassifyOrphanedSuffixes(words: MutableList
         val w = wordInfos[i]
         if (w.partOfSpeech != PartOfSpeech.Suffix) continue
 
-        // じまい follows ず-forms (わからずじまい) and honorifics follow names; both are genuine suffixes.
         if (w.dictionaryForm in setOf("じまい", "仕舞い", "ちゃん", "さん", "くん", "様", "殿", "氏")) continue
 
-        // An unattested kanji "suffix" spelling a verb (レッテル|貼り → 貼る) is a verb; kana ones stay (ぶっ+た ≠ 打つ).
         if (nonName != null && !nonName(w.text) && w.text.any { JapaneseTextHelper.isKanji(it) }) {
             for (form in Deconjugator.instance.deconjugate(w.text)) {
                 if (form.text == w.text || form.text.length < 2) continue
@@ -908,7 +866,6 @@ internal fun MorphologicalAnalyser.reclassifyOrphanedSuffixes(words: MutableList
                 w.dictionaryForm = form.text
                 w.normalizedForm = form.text
                 w.reading = ""
-                // A reclassified suffix must not anchor compound/expression windows.
                 w.wasReclassifiedFromSuffix = true
                 break
             }
@@ -916,7 +873,6 @@ internal fun MorphologicalAnalyser.reclassifyOrphanedSuffixes(words: MutableList
             if (w.partOfSpeech == PartOfSpeech.Verb) continue
         }
 
-        // A predicate-tail suffix (チッチャ|い) can't host a suffix; 車 after it must reclassify to reach its noun.
         val prevInfo = wordInfos[i - 1]
         val prevIsPredicateTailSuffix = prevInfo.partOfSpeech == PartOfSpeech.Suffix &&
             (prevInfo.text == "い" || prevInfo.text == "く" || prevInfo.text == "かっ")
@@ -926,7 +882,6 @@ internal fun MorphologicalAnalyser.reclassifyOrphanedSuffixes(words: MutableList
             (prev == PartOfSpeech.Suffix && !prevIsPredicateTailSuffix))
             continue
 
-        // 形容詞的 (っぽい) need their POS for the adj branch; 形状詞的 (気) may start expressions (気を引き締める).
         if (w.partOfSpeechSection1 == PartOfSpeechSection.Adjectival ||
             w.partOfSpeechSection1 == PartOfSpeechSection.NaAdjectiveLike)
             continue
@@ -953,7 +908,6 @@ internal fun MorphologicalAnalyser.combineParticles(words: MutableList<WordInfo>
     while (i < wordInfos.size) {
         val currentWord = wordInfos[i]
 
-        // か+も+しれ* is one expression; the deconjugator recovers かもしれない from contracted しんない.
         if (i + 2 < wordInfos.size &&
             currentWord.text == "か" &&
             wordInfos[i + 1].text == "も" &&
@@ -968,7 +922,6 @@ internal fun MorphologicalAnalyser.combineParticles(words: MutableList<WordInfo>
             continue
         }
 
-        // かも already fused upstream (after the ん-repair) arrives as [かも][しれ*].
         if (i + 1 < wordInfos.size &&
             currentWord.text == "かも" &&
             isShireLike(wordInfos[i + 1].text)) {
@@ -982,7 +935,6 @@ internal fun MorphologicalAnalyser.combineParticles(words: MutableList<WordInfo>
             continue
         }
 
-        // A fused じゃない expression + か → じゃないか; a verb negative (しない か) keeps か separate.
         if (i + 1 < wordInfos.size &&
             currentWord.partOfSpeech == PartOfSpeech.Expression &&
             (currentWord.dictionaryForm == "じゃない" || currentWord.dictionaryForm == "ではない") &&
@@ -1079,7 +1031,6 @@ internal fun MorphologicalAnalyser.combineFinal(words: MutableList<WordInfo>): M
 
         val sc2List = SpecialCases2Dict[currentWord.text]
         if (sc2List != null) {
-            // ところで (1343110) only sentence-initially or after た/だ; 静かなところで is locative ところ + で.
             val tokoroDeBlocked = currentWord.text == "ところ" && i > 0 &&
                 !(wordInfos[i - 1].text.endsWith("た") || wordInfos[i - 1].text.endsWith("だ"))
 
@@ -1127,7 +1078,6 @@ internal fun MorphologicalAnalyser.combineFinal(words: MutableList<WordInfo>): M
     return newList ?: wordInfos
 }
 
-/** Re-merges と + なる that Sudachi splits before punctuation (トラウマとなり、). */
 internal fun MorphologicalAnalyser.combineToNaru(words: MutableList<WordInfo>): MutableList<WordInfo> {
     val wordInfos = words
     if (wordInfos.size < 2) return wordInfos
@@ -1175,15 +1125,12 @@ internal fun MorphologicalAnalyser.combineToNaru(words: MutableList<WordInfo>): 
     return if (changed) newList else wordInfos
 }
 
-// Shared (RepairStages uses them): ported with the stubs.
 
 internal fun containsText(forms: List<DeconjugationForm>, target: String): Boolean {
     for (i in forms.indices) if (forms[i].text == target) return true
     return false
 }
 
-/** SpecialCases2 grouped by first token text, in RuleData order (C#'s List<(string Second, PartOfSpeech? Pos)>). */
 internal val SpecialCases2Dict: Map<String, List<SpecialCase2>> = SpecialCases2.groupBy { it.first }
 
-/** SpecialCases3 grouped by first token text, in RuleData order (C#'s List<(string Second, string Third, PartOfSpeech? Pos)>). */
 internal val SpecialCases3Dict: Map<String, List<SpecialCase3>> = SpecialCases3.groupBy { it.first }

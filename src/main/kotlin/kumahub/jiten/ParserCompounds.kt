@@ -1,22 +1,7 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Parser.cs lines 2797-3972
-// (CombineCompounds, lexical adverbs, long vowels, orphaned misparses, unknown nouns, prefixes, compound verb tails,
-// lookup helpers, trailing particles)
-//
-// Conventions (see JitenParser.kt): `internal fun JitenParser.x(...)`; C# `out` parameters become a nullable return
-// (null = false); diagnostics are left out. Parser.cs lines 3219 (HasLookupForCompound) and 3677-3884 (LookupWithKanaFallback,
-// KanaFallback, HasLookupWhere, AnyWithPos, AnyNonNameWithPos, GetNonNameCompoundId, GetBestNonNameFrequencyRank,
-// HasNonNameLookup, HasVerbOrAdjectiveLookup, HasExpressionLookup, HasCounterSenseAvailable, IsKanaAppropriateId,
-// HasKanaAppropriateLookup, HasSuruVerbLookup, HasPrioritizedNonNameLookup) are already JitenLexicon methods
-// (lexicon.hasLookupWhere(text, JitenLexicon.KanaFallback.X) { ids -> ... } with ids an IntArray): call those, don't redefine.
-// Static tables only this range uses (BoundPrefixKanji, CompoundVerbHeads, TrailingParticles, ArchaicOnlyPriorityFloor)
-// go in this file as private top-level vals; ParticleExpressionOpeners, LexicalizedAdverbPairs and NounCompoundExclusions
-// are already in JitenParser's companion (shared with other ranges).
-// C#'s try/catch around KanaConverter.ToHiragana is dropped: the Kotlin conversion (JapaneseTextHelper) never throws.
 package kumahub.jiten
 
 import kumahub.jiten.PartOfSpeech as P
 
-/** C#'s `sentence.Words = result`. */
 private fun SentenceInfo.setWords(result: List<SentenceWord>) {
     words.clear()
     words.addAll(result)
@@ -33,14 +18,12 @@ internal fun JitenParser.combineCompounds(sentences: List<SentenceInfo>) {
         val tokenHashes = LongArray(wordInfos.size)
         for (w in wordInfos.indices) tokenHashes[w] = hiraRollingHash(wordInfos[w].text)
 
-        // Built right-to-left and only once a compound is found; untouched sentences keep their list.
         var result: ArrayList<SentenceWord>? = null
 
         var i = wordInfos.size - 1
         while (i >= 0) {
             val word = wordInfos[i]
 
-            // Na-adjectives anchor expression windows only (見るも無残), like nouns; plain compounds would over-merge.
             if (word.partOfSpeech == P.Verb || word.partOfSpeech == P.IAdjective || word.partOfSpeech == P.Expression ||
                 word.partOfSpeech == P.Suffix || word.partOfSpeech == P.Noun || word.partOfSpeech == P.CommonNoun ||
                 word.partOfSpeech == P.Name || word.partOfSpeech == P.NaAdjective
@@ -49,7 +32,6 @@ internal fun JitenParser.combineCompounds(sentences: List<SentenceInfo>) {
                     word.partOfSpeech == P.Name || word.partOfSpeech == P.NaAdjective
                 var match = tryMatchCompounds(wordInfos, i, tokenHashes, forceExpressionOnly = nounTrigger)
 
-                // Hard pins are never swallowed (ぶん in ４分の１ ≠ ４分); soft pins stay absorbable (臆病風に吹かれる).
                 if (match != null) {
                     var j = match.startIndex
                     while (j <= i && match != null) {
@@ -93,7 +75,7 @@ internal fun JitenParser.combineCompounds(sentences: List<SentenceInfo>) {
                         result = it
                     }
                     res.add(SentenceWord(combinedWordInfo, startPosition, combinedLength))
-                    i = startIndex - 1 // C#: i = startIndex; continue (the for loop's i--)
+                    i = startIndex - 1
                     continue
                 }
             }
@@ -108,7 +90,6 @@ internal fun JitenParser.combineCompounds(sentences: List<SentenceInfo>) {
     }
 }
 
-/** Merges X的+に, curated X+に pairs and lexicalized Noun+ほど (山ほど; 三日ほど stays split). */
 internal fun JitenParser.combineLexicalAdverbs(sentences: List<SentenceInfo>) {
     for (sentence in sentences) {
         val words = sentence.words
@@ -121,7 +102,6 @@ internal fun JitenParser.combineLexicalAdverbs(sentences: List<SentenceInfo>) {
         while (i < words.size) {
             val word = words[i].word
 
-            // としたら is suppositional (ためだとしたら) except after a volitional, where it's とする "try to" (押そうとしたら).
             if (i + 1 < words.size &&
                 word.text == "と" && word.partOfSpeech == P.Particle &&
                 words[i + 1].word.text.let { it == "したら" || it == "すれば" || it == "すると" } &&
@@ -157,7 +137,6 @@ internal fun JitenParser.combineLexicalAdverbs(sentences: List<SentenceInfo>) {
                 val isCuratedPair = (next.word.text == "に" || next.word.text == "でも") &&
                     (word.text + next.word.text) in JitenParser.LexicalizedAdverbPairs
                 val isHodoPair = next.word.text == "ほど" && next.word.partOfSpeech == P.Particle
-                // 先に tails always merge (一足先に); には only clause-initially, since mid-clause it's case+topic (その時には).
                 val isSakiNiPair = next.word.text == "先に"
                 val isNiwaPair = next.word.text == "には" && next.word.partOfSpeech == P.Particle &&
                     (i == 0 || words[i - 1].word.partOfSpeech.let { it == P.Symbol || it == P.SupplementarySymbol || it == P.BlankSpace })
@@ -219,7 +198,6 @@ internal fun JitenParser.repairLongVowels(sentences: List<SentenceInfo>) {
                     continue
                 }
 
-                // Sudachi splits あげるー into あげ+る+ー.
                 if (i >= 2) {
                     val detached = words[i - 1].word
                     val verbBefore = words[i - 2].word
@@ -399,7 +377,6 @@ internal fun JitenParser.tryLongVowelLookup(text: String, useKanaNormalizer: Boo
     return normalized != hira && lexicon.lookup(normalized)?.isNotEmpty() == true
 }
 
-/** Slang elongation as stem+い: ヤバー → ヤバい, スゴー → スゴい. */
 internal fun JitenParser.tryResolveAdjStem(word: WordInfo, stem: String): Boolean {
     val hira = KanaNormalizer.normalize(KanaConverter.toHiragana(stem, convertLongVowelMark = false))
 
@@ -415,7 +392,6 @@ internal fun JitenParser.tryResolveAdjStem(word: WordInfo, stem: String): Boolea
     return false
 }
 
-/** Must be a real i-adjective; bare existence lets noun keys hijack interjections (いえー → 遺影). */
 internal fun JitenParser.hasIAdjectiveLookup(text: String): Boolean =
     lexicon.hasLookupWhere(text, JitenLexicon.KanaFallback.None) { lexicon.anyWithPos(it, P.IAdjective) }
 
@@ -439,7 +415,6 @@ internal fun JitenParser.filterOrphanedMisparses(sentences: List<SentenceInfo>) 
 
             val nextIsLongVowel = result.isNotEmpty() && result[result.size - 1].word.text == "ー"
 
-            // A pin is a repair stage's word decision, never noise (ソ in 親ソ; す as する, not すんだ=済んだ).
             val shouldFilter = word.text in JitenParser.MisparsesRemove &&
                 word.preMatchedWordId == null &&
                 !(nextIsLongVowel && word.text.length == 1 && JapaneseTextHelper.isAllKana(word.text)) &&
@@ -451,7 +426,6 @@ internal fun JitenParser.filterOrphanedMisparses(sentences: List<SentenceInfo>) 
                 word.partOfSpeech == P.Noun && !nextIsLongVowel && (isSingleKanaStutter || word.text == "エナ" || word.text == "えな") ||
                 word.partOfSpeech == P.Symbol && isSingleKanaStutter
             ) {
-                // The shard may be a cut-off first mora (１つ|ま|ねた → 真似た), so try joining before deleting.
                 val joinedDictForm = if (result.isNotEmpty()) tryJoinShredWithFollowing(word, result[result.size - 1].word) else null
                 if (joinedDictForm != null) {
                     val following = result[result.size - 1]
@@ -485,7 +459,6 @@ internal fun JitenParser.filterOrphanedMisparses(sentences: List<SentenceInfo>) 
     }
 }
 
-/** The join must deconjugate to a verb/adjective (まねた → 真似る); noun keys bring back collisions. */
 internal fun JitenParser.tryJoinShredWithFollowing(shred: WordInfo, following: WordInfo): String? {
     if (!JapaneseTextHelper.isAllKana(shred.text) || following.text.isEmpty() || !JapaneseTextHelper.isAllKana(following.text))
         return null
@@ -500,7 +473,6 @@ internal fun JitenParser.tryJoinShredWithFollowing(shred: WordInfo, following: W
         val lastTag = form.tags[form.tags.size - 1]
         if (!lastTag.startsWith('v') && lastTag != "adj-i") continue
         val ids = lexicon.lookup(form.text) ?: continue
-        // The entry must be a verb/adjective (not ひむ "hymn"), uk or prioritized (真似る is ichi1), never archaic.
         if (!ids.any { id ->
                 val score = lexicon.priorityScore(id, true)
                 score != null &&
@@ -521,7 +493,6 @@ internal fun JitenParser.validateGrammaticalSequences(sentences: List<SentenceIn
         TransitionRuleEngine.applyHardRules(sentence.words, lexicon::hasNonNameLookup)
 }
 
-/** Shatters lookup-less nouns so CombineNounCompounds can re-cut them (各党 + 幹部 → 各 + 党幹部). */
 internal fun JitenParser.splitUnknownNounTokens(sentences: List<SentenceInfo>, protectedSurfaces: Set<String>? = null) {
     for (sentence in sentences) {
         if (sentence.words.isEmpty()) continue
@@ -535,7 +506,6 @@ internal fun JitenParser.splitUnknownNounTokens(sentences: List<SentenceInfo>, p
                 continue
             }
 
-            // 母性的な → 母性 + 的な when only the base has a lookup.
             if (word.text.length >= 3 &&
                 (word.text.endsWith('的') || word.text.endsWith("的な")) &&
                 !hasLookup(word.text)
@@ -563,7 +533,6 @@ internal fun JitenParser.splitUnknownNounTokens(sentences: List<SentenceInfo>, p
                 }
             }
 
-            // Digit runs (四十七) stay whole or the tail bleeds into a counter (四十 + 七分); 五万 shatters to keep 万.
             if (word.text.length >= 2 &&
                 PosMapper.isNounForCompounding(word.partOfSpeech) &&
                 word.text.all { JapaneseTextHelper.isKanji(it) } &&
@@ -591,10 +560,8 @@ internal fun JitenParser.splitUnknownNounTokens(sentences: List<SentenceInfo>, p
     }
 }
 
-// Curated: free-noun kanji also carry n-pref entries yet read as the noun (前準備 → まえ, not ぜん).
 private val BoundPrefixKanji: Set<Char> = hashSetOf('総', '諸', '各', '準', '副', '反', '超', '非', '未', '汎', '准', '旧')
 
-/** A leftover bound-prefix kanji before a noun takes its prefix reading (総本部: 総 そう, not ふさ). */
 internal fun JitenParser.reclassifyLeftoverPrefixChars(sentences: List<SentenceInfo>) {
     for (sentence in sentences) {
         val words = sentence.words
@@ -620,14 +587,12 @@ internal fun JitenParser.reclassifyLeftoverPrefixChars(sentences: List<SentenceI
     }
 }
 
-// Other nouns after a bare 連用形 usually start a new clause (緩み周りの, 向け呪いを), so only productive V2 heads qualify.
 private val CompoundVerbHeads: Set<String> = hashSetOf(
     "回す", "回る", "合う", "合わせる", "切る", "切れる", "掛ける", "掛かる", "始める", "出す",
     "続ける", "終える", "終わる", "過ぎる", "直す", "返す", "込む", "尽くす", "通す", "抜く",
     "忘れる", "損なう", "損ねる", "残す", "遅れる", "慣れる", "飽きる",
 )
 
-/** A noun-tagged V2 stem glued to a bare 連用形 is a verb (呼び回し → 回す, not the sumo belt 回し). */
 internal fun JitenParser.pinCompoundVerbTails(sentences: List<SentenceInfo>) {
     for (sentence in sentences) {
         val words = sentence.words
@@ -669,7 +634,6 @@ internal fun JitenParser.getBestLookupPriority(text: String): Int {
     return best
 }
 
-/** Rejects DictionaryForm homographs the surface can't conjugate from; no bases means allow. */
 internal fun JitenParser.deconjBasesAllow(surface: String, dictForm: String): Boolean {
     val forms = deconjugator.deconjugate(surface)
     var anyRealBase = false
@@ -681,7 +645,6 @@ internal fun JitenParser.deconjBasesAllow(surface: String, dictForm: String): Bo
     return !anyRealBase
 }
 
-/** Non-edge positions only: バッカ → バカ, うるっさい → うるさい. */
 internal fun JitenParser.removeInternalSokuon(text: String): String {
     if (text.length < 3) return text
     val sb = StringBuilder(text.length)
@@ -694,10 +657,8 @@ internal fun JitenParser.removeInternalSokuon(text: String): String {
 
 internal fun JitenParser.hasPrioritizedMeta(id: Int): Boolean = (lexicon.priorityScore(id, true) ?: return false) > 0
 
-// Unmarked archaic entries score about -350, all else above the name floor (-50); した+もの must not become 下物.
 private const val ArchaicOnlyPriorityFloor = -100
 
-// One id must be both non-name and non-archaic; script-blind since the uk delta (10) never crosses the floor.
 internal fun JitenParser.hasUsableCompoundEntry(ids: IntArray): Boolean {
     for (id in ids) {
         if (lexicon.isNameOnly(id)) continue
@@ -714,7 +675,6 @@ internal fun JitenParser.prefixBreaksFollowingCompound(prefix: WordInfo, head: W
         !lexicon.containsKey(prefix.text + head.text + following.text)
 }
 
-// matchedKey becomes the dictionary form: a uk compound only resolves under its hiragana spelling.
 internal fun JitenParser.tryLookupUsableCompound(text: String): String? {
     val ids = lexicon.lookup(text)
     if (ids != null && ids.isNotEmpty() && hasUsableCompoundEntry(ids)) return text
@@ -728,7 +688,6 @@ internal fun JitenParser.tryLookupUsableCompound(text: String): String? {
     return null
 }
 
-/** Strips small vowels echoing the preceding vowel row (きゃぁ → きゃ); foreign-mora smalls (ふぁ) stay. */
 internal fun JitenParser.tryRemoveEchoedSmallVowels(text: String): String? {
     var sb: StringBuilder? = null
     for (i in text.indices) {
@@ -754,11 +713,6 @@ internal fun JitenParser.smallVowelKanaVowel(c: Char): Char = when (c) {
     else -> '\u0000'
 }
 
-/**
- * C# checks the last letter of WanaKana.ToRomaji(kana). For one kana that is its vowel row (vowelRowOf in
- * TextProcessing.kt), plus the kana vowelRowOf leaves out (ゐゑゎ and katakana ヰヱヮヵヶ: wi, we, wa, ka, ke);
- * ん, っ, ー and non-kana end in no vowel.
- */
 internal fun JitenParser.kanaEndsWithVowel(kana: Char, vowel: Char): Boolean {
     val row = vowelRowOf(kana)
     val last = when {
@@ -771,7 +725,6 @@ internal fun JitenParser.kanaEndsWithVowel(kana: Char, vowel: Char): Boolean {
     return last == vowel
 }
 
-/** Contains hiragana and no katakana: a script a katakana-only loanword is never written in. */
 internal fun JitenParser.isHiraganaSurface(text: String): Boolean {
     var hasHiragana = false
     for (c in text) {
@@ -782,7 +735,6 @@ internal fun JitenParser.isHiraganaSurface(text: String): Boolean {
     return hasHiragana
 }
 
-/** Primary POS only (話, 回); a minor counter sense (何, 差し) must not make a token counter-rescorable. */
 internal fun JitenParser.hasCounterLookup(text: String): Boolean =
     lexicon.hasLookupWhere(text, JitenLexicon.KanaFallback.None) { ids -> ids.any { lexicon.primaryPos(it) == P.Counter } }
 
@@ -807,7 +759,6 @@ internal fun JitenParser.stripTrailingParticles(sentences: List<SentenceInfo>) {
                 continue
             }
 
-            // MA-merged tokens (遠慮しないで) aren't lookup keys but deconjugate fine in ProcessWord.
             if (word.dictionaryForm != word.text && word.dictionaryForm.isNotEmpty() && hasLookup(word.dictionaryForm)) {
                 result.add(SentenceWord(word, position, length))
                 continue
@@ -816,7 +767,6 @@ internal fun JitenParser.stripTrailingParticles(sentences: List<SentenceInfo>) {
             val text = word.text
             val textHira = KanaConverter.toNormalizedHiragana(text)
 
-            // A name-only remainder doesn't count: ブリタニカ is not ブリタニ+か.
             val lastChar = textHira[textHira.length - 1]
             val hasTrailingParticle = textHira.length >= 3 && lastChar in TrailingParticles
             val remainderKnown = hasTrailingParticle &&
@@ -849,6 +799,5 @@ internal fun JitenParser.stripTrailingParticles(sentences: List<SentenceInfo>) {
     }
 }
 
-// Sudachi emits ・/＝ as symbols (サン＝テグジュペリ); enumerations (リンゴ・ミカン) have no entry and never merge.
 internal fun JitenParser.isNameConnectorSymbol(w: WordInfo): Boolean =
     w.partOfSpeech == P.SupplementarySymbol && (w.text == "・" || w.text == "＝")

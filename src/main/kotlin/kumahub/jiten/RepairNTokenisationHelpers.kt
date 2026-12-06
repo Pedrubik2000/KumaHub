@@ -1,5 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4):
-// Jiten.Parser/Helpers/MorphologicalAnalyser.RepairNTokenisationHelpers.cs
 package kumahub.jiten
 
 internal fun normalizeToHiragana(text: String): String = KanaConverter.toNormalizedHiragana(text)
@@ -12,7 +10,6 @@ internal fun isNdaVerbForm(forms: List<DeconjugationForm>): Boolean = forms.any 
             ("v5g" in f.tags && f.text.endsWith('ぐ')))
 }
 
-/** True only for む/ぬ/ぶ/ぐ past tense (読んだ); a slurred negative ん + copula (知らん + だ) is false. */
 internal fun MorphologicalAnalyser.isValidNdaPastTense(verbText: String): Boolean {
     if (!verbText.endsWith('ん')) return false
     val verbForms = pipelineCachedDeconjugate(normalizeToHiragana(verbText))
@@ -55,7 +52,6 @@ private fun removeLastN(list: MutableList<WordInfo>, n: Int) {
     repeat(n) { list.removeAt(list.size - 1) }
 }
 
-/** C#'s bool TryCombineWithLookback(..., out WordInfo? combined): returns combined, or null for false. */
 internal fun tryCombineWithLookback(
     result: MutableList<WordInfo>,
     suffix: String,
@@ -63,22 +59,18 @@ internal fun tryCombineWithLookback(
     deconj: Deconjugator,
     validator: (List<DeconjugationForm>) -> Boolean,
 ): WordInfo? {
-    // な after a na-adjective belongs to it (好きな + んだ).
     if (result.size >= 2) {
         val lastToken = result[result.size - 1]
         if (lastToken.text == "な" && lastToken.dictionaryForm == "だ" && isNaAdjectiveToken(result[result.size - 2])) return null
     }
 
-    // After an i-adjective んだ is explanatory (いい + んだ), not a verb conjugation.
     if (result.size >= 1 && suffix.startsWith('ん')) {
         if (result[result.size - 1].partOfSpeech == PartOfSpeech.IAdjective) return null
     }
 
     for (lookback in 1..minOf(3, result.size)) {
-        // Blank spaces deconjugate to a false match.
         if ((result.size - lookback until result.size).any { result[it].partOfSpeech == PartOfSpeech.BlankSpace }) continue
 
-        // ん after a te-form contracts いる (ている → てん), not past tense.
         if ((result.size - lookback until result.size).any {
                 val w = result[it]
                 (w.text == "て" || w.text == "で") && w.partOfSpeech == PartOfSpeech.Particle

@@ -6,15 +6,6 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Paths
 
-/**
- * The Kotlin port of Jiten's MorphologicalAnalyser against Jiten's 1 434 gold segmentations (kumapie_plan.md item 26b).
- * A measurement, not a pass/fail test: it runs only when KUMAPIE_JITEN_CASES (cases.json) and KUMAPIE_SUDACHI_DIC are
- * set (KUMAPIE_SUDACHI_USER: the user dictionary; KUMAPIE_JITEN_LEXICON: the lexicon the stages look words up in),
- * prints the score and writes the failures next to the cases (f_analyser.txt, or KUMAPIE_JITEN_OUT).
- * Words = the tokens' Text in order without SupplementarySymbol (Parser.ExtractWordInfos drops them), Symbol and
- * BlankSpace tokens (never JMdict words, so ParseText drops them too) and blank text.
- *   C:\dojo\work\jiten-port\run_analyser.ps1
- */
 class JitenAnalyserCasesTest {
     @Test fun passRate() {
         val cases = System.getenv("KUMAPIE_JITEN_CASES")?.let(::File)

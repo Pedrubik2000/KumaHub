@@ -1,5 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4):
-// Jiten.Parser/Helpers/MorphologicalAnalyser.CombineHelpers.cs
 package kumahub.jiten
 
 internal fun MorphologicalAnalyser.compoundExistsInLookup(
@@ -41,9 +39,7 @@ internal fun MorphologicalAnalyser.combineVerbDependants(wordInfos: MutableList<
             currentWord.partOfSpeech == PartOfSpeech.Verb &&
             nextWord.dictionaryForm != "おる" &&
             nextWord.text != currentWord.text &&
-            // An interjection is never a verb dependant: 持って + あ (mis-split 当たれ) must not fuse.
             nextWord.partOfSpeech != PartOfSpeech.Interjection &&
-            // くて is an i-adjective te-form; dependants attach to verb te-forms only (頭が良くて + やりたい stays split).
             !currentWord.text.endsWith("くて")
     }
 
@@ -57,7 +53,6 @@ internal fun MorphologicalAnalyser.combineVerbPossibleDependants(wordInfos: Muta
             !currentWord.text.endsWith("くて") &&
             !isClassicalWaRowTeForm &&
             (nextWord.dictionaryForm in setOf("しまう", "こなす", "いく", "貰う", "いる", "ない") ||
-                // Aspectual だす attaches only to an attested compound (走り出す); 混じり+だした stays split, not unmatchable.
                 (nextWord.dictionaryForm == "だす" && lookup != null &&
                     (lookup(currentWord.text + "だす") || lookup(currentWord.text + "出す"))) ||
                 (nextWord.dictionaryForm == "得る" && lookup != null && lookup(currentWord.text + "得る")) ||
@@ -131,14 +126,11 @@ internal fun MorphologicalAnalyser.combineVerbDependantsTeiru(wordInfos: Mutable
             val nextWord = wordInfos[i + 1]
 
             val isClassicalWaRowTeForm = nextWord.dictionaryForm.endsWith('う') && nextWord.text.endsWith("いて")
-            // Demonstratives never attach (夢見て + これ); gated on dict form, not POS, since Pronoun こん (来ん) must (出てこん).
-            // これ before an inflection (ない/た/ます) is 来る's ら抜き potential stem and attaches (戻ってこれなかった).
             val isDemonstrative = nextWord.dictionaryForm in setOf("これ", "それ", "あれ", "どれ")
             val koreIsPotentialStem = nextWord.dictionaryForm == "これ" && i + 2 < wordInfos.size &&
                 wordInfos[i + 2].dictionaryForm in setOf("ない", "無い", "た", "ます", "ん", "ぬ", "ず", "る")
             if ((currentWord.text.endsWith('て') || currentWord.text.endsWith('で')) &&
                 (currentWord.partOfSpeech == PartOfSpeech.Verb || currentWord.partOfSpeech == PartOfSpeech.IAdjective) &&
-                // くて is an i-adjective te-form; subsidiary verbs attach to verb te-forms only (良くて + やりたい).
                 !currentWord.text.endsWith("くて") &&
                 !isClassicalWaRowTeForm &&
                 nextWord.partOfSpeech != PartOfSpeech.IAdjective &&
@@ -174,7 +166,6 @@ internal fun MorphologicalAnalyser.combineVerbDependantsTeiru(wordInfos: Mutable
             }
         }
 
-        // Dialectal とる (contracted ておる) after a っ stem: 待っとる.
         if (i + 1 < wordInfos.size) {
             val nextWord = wordInfos[i + 1]
 
@@ -206,13 +197,11 @@ internal fun MorphologicalAnalyser.combineVerbDependantsTeiru(wordInfos: Mutable
 }
 
 internal fun copyAccumulatorUpTo(source: List<WordInfo>, upToExclusive: Int): MutableList<WordInfo> {
-    // Slack for split stages, which append more tokens than they consume; a regrow copies the whole document.
     val list = ArrayList<WordInfo>(source.size + source.size / 32 + 8)
     for (i in 0 until upToExclusive) list.add(source[i])
     return list
 }
 
-/** Copy-on-write; shouldMerge sees the accumulator with earlier merges applied. Returns the input list when nothing merges. */
 internal fun mergeAdjacentWhere(
     wordInfos: MutableList<WordInfo>, shouldMerge: (WordInfo, WordInfo) -> Boolean,
 ): MutableList<WordInfo> {
@@ -242,14 +231,9 @@ internal fun mergeAdjacentWhere(
     return newList
 }
 
-/**
- * Returns tokens consumed at i (0 = no match), emitting via output(); result is read-only, null until a rewrite fires.
- * (C#'s TryRewriteAt delegate.)
- */
 internal typealias TryRewriteAt =
     (tokens: MutableList<WordInfo>, i: Int, result: MutableList<WordInfo>?, output: () -> MutableList<WordInfo>) -> Int
 
-/** Returns the input list when no rewrite fires. */
 internal fun scanRewrite(wordInfos: MutableList<WordInfo>, tryRewrite: TryRewriteAt): MutableList<WordInfo> {
     var result: MutableList<WordInfo>? = null
     var i = 0

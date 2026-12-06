@@ -4,12 +4,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** [GlossaryNodes] on small entries in the Yomitan structured-content schema (Jitendex / Daijirin / plain shapes). */
 class GlossaryNodesTest {
     @Test fun plainStringAndTextItems() {
         assertEquals(listOf("hello"), GlossaryNodes.build("hello").map { it.text })
         assertEquals(listOf("a"), GlossaryNodes.build("""["a"]""").map { it.text })
-        // Several items are numbered.
         assertEquals(listOf("1. a", "2. b"), GlossaryNodes.build("""["a","b"]""").map { it.text })
     }
 
@@ -68,7 +66,7 @@ class GlossaryNodesTest {
         assertTrue(GlossaryNodes.build("[$deep]").isEmpty())
         val rows = (1..2000).joinToString(",") { """{"tag":"li","content":"row $it with some text to fill the entry up"}""" }
         val b = GlossaryNodes.build("""[{"type":"structured-content","content":{"tag":"ul","content":[$rows]}}]""")
-        assertTrue(b.size <= GlossaryNodes.MAX_BLOCKS + 1) // + the "…" line
+        assertTrue(b.size <= GlossaryNodes.MAX_BLOCKS + 1)
         assertTrue(b.sumOf { it.text.length } <= GlossaryNodes.MAX_CHARS + 100)
     }
 

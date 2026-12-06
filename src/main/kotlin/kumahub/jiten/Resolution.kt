@@ -1,14 +1,8 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Resolution/CompoundWordSelector.cs,
-// DeconjugationMatcher.cs, LookupCandidateCollector.cs, RederivationHelper.cs
-//
-// Parser.cs's static maps are [JitenLexicon]: `lookups` (Dictionary<string, List<int>>) is lexicon.lookup(key) and
-// `WordMeta` is lexicon.wordMeta(id). The per-parse wordCache (Dictionary<int, JmDictWord>) stays a Map.
 package kumahub.jiten
 
 import kumahub.jiten.PartOfSpeech as P
 
 internal object CompoundWordSelector {
-    /** Returns (expressionWordId, compoundWordId). */
     fun findCompoundWordIds(wordIds: List<Int>, lexicon: JitenLexicon, isKana: Boolean = true): Pair<Int?, Int?> {
         var bestExprWordId: Int? = null
         var bestExprScore = Int.MIN_VALUE
@@ -41,7 +35,6 @@ internal object CompoundWordSelector {
 internal object DeconjugationMatcher {
     data class DeconjMatch(val word: JmDictWord, val form: DeconjugationForm)
 
-    /** Filters deconjugation candidates against POS compatibility and deconjugation tag validation. */
     fun filterMatches(
         candidates: Iterable<Pair<DeconjugationForm, List<Int>>>,
         wordCache: Map<Int, JmDictWord>,
@@ -67,7 +60,6 @@ internal object DeconjugationMatcher {
 }
 
 internal object LookupCandidateCollector {
-    /** Checks whether any lookup variant (raw, hiragana, normalized, long-vowel-stripped) has at least one match. */
     fun hasAnyMatch(lookups: JitenLexicon, text: String, includeLongVowelStripped: Boolean = false): Boolean {
         fun has(key: String) = lookups.lookup(key)?.isNotEmpty() == true
         if (has(text)) return true
@@ -85,7 +77,6 @@ internal object LookupCandidateCollector {
         return false
     }
 
-    /** normalizedTierGate filters normalized-only hits, which invent readings (いえー → いえい must not reach 遺影). */
     fun collectIds(
         lookups: JitenLexicon,
         text: String,
@@ -165,7 +156,6 @@ internal object RederivationHelper {
                 for (id in lookup) if (seen.add(id)) candidateIds.add(id)
             }
 
-            // C#'s List.Sort is unstable; sortByDescending is stable (equal-length forms keep deconjugation order).
             deconjMatches.sortByDescending { it.first.text.length }
 
             if (candidateIds.isEmpty()) return null
@@ -178,7 +168,6 @@ internal object RederivationHelper {
         return RederiveState(wordInfo, text, textInHiragana, directIds, hiraganaIds, candidateIds, isVerbPath = false)
     }
 
-    /** C#'s BuildCandidatesFromWords: FormCandidateFactory.EnumerateCandidateForms with allowLooseLvmMatch. */
     fun buildCandidatesFromWords(
         state: RederiveState,
         wordCache: Map<Int, JmDictWord>,
@@ -190,10 +179,6 @@ internal object RederivationHelper {
         },
         { it.isPosIncompatibleDirectSurface = true })
 
-    /**
-     * The generic body: EnumerateCandidateForms comes in as [enumerateCandidateForms] (word, target hiragana, deconjForm,
-     * surface) and setting a candidate's IsPosIncompatibleDirectSurface as [markPosIncompatibleDirectSurface].
-     */
     fun <C> buildCandidatesFromWords(
         state: RederiveState,
         wordCache: Map<Int, JmDictWord>,
@@ -228,7 +213,6 @@ internal object RederivationHelper {
             val word = wordCache[id] ?: continue
             if (!skipPosFilter) {
                 val isNameWord = word.cachedPOS.all { it == P.Name || it == P.Unknown }
-                // ctr fails the context-free POS check vs Suffix; allowCounterCandidates admits it after numerals (第二|話 → わ).
                 if (!PosMapper.isJmDictCompatibleWithSudachi(word.cachedPOS, state.wordInfo.partOfSpeech) &&
                     !(state.wordInfo.isPersonNameContext && isNameWord) &&
                     !(allowCounterCandidates && P.Counter in word.cachedPOS))

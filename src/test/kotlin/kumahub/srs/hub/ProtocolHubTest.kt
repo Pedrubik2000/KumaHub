@@ -20,7 +20,6 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 
-/** Protocol changes 1, 3 and 5 of the sync plan: `app`, `caps`, reading places in a part, and the newer-part check counting them. */
 class ProtocolHubTest {
     @TempDir lateinit var dir: File
     private val open = mutableListOf<SqlDb>()
@@ -47,17 +46,13 @@ class ProtocolHubTest {
         val s = store()
         fun part(o: String) = file("A").put("progress", JSONObject().put("X", JSONObject(o)))
         fun x(r: JSONObject) = r.getJSONObject("progress").getJSONObject("X")
-        // old parts, no read/books: the newer stamp wins, else more watch time
         s.merge(part("""{"pos":{"e":[1,1700000100]},"watch":{"d":10}}"""))
         assertEquals(10, x(s.merge(part("""{"pos":{"e":[1,1700000000]},"watch":{"d":99}}"""))).getJSONObject("watch").getInt("d"))
         assertEquals(20, x(s.merge(part("""{"pos":{"e":[1,1700000100]},"watch":{"d":20}}"""))).getJSONObject("watch").getInt("d"))
-        // a reading-only change (ms) beats the part with more watch time
         val read = """"read":{"al:1":{"vol":3,"page":7,"at":1700000200000}}"""
         assertTrue(x(s.merge(part("""{"pos":{"e":[1,1700000100]},"watch":{"d":5},$read}"""))).has("read"))
-        // a later seconds stamp (a new mark) still beats a part whose newest stamp is that read (units normalised)
         val r = x(s.merge(part("""{"pos":{"e":[1,1700000100]},"watch":{"d":5},$read,"marked":{"猫":[true,1700000500]}}""")))
         assertTrue(r.getJSONObject("marked").has("猫"))
-        // and an older copy of the reading part (books older) does not replace it
         val back = x(s.merge(part("""{"pos":{"e":[1,1700000100]},"watch":{"d":5},"books":{"t:x":{"pos":1,"at":1700000150000}}}""")))
         assertTrue(back.has("read")); assertFalse(back.has("books"))
     }
@@ -75,15 +70,14 @@ class ProtocolHubTest {
         assertEquals(90_000, part.getJSONObject("books").getJSONObject("t:x").getInt("len"))
         val dev = h.store.merge(file("x")).getJSONObject("devices").getJSONObject(p.deviceName())
         assertEquals("kumahon", dev.getString("app")); assertEquals(SyncProtocol.CAPS, dev.getJSONArray("caps").toList())
-        assertEquals("Galaxy Tab S7+", dev.getString("label")) // display name travels; the part stays keyed by deviceName()
+        assertEquals("Galaxy Tab S7+", dev.getString("label"))
         assertEquals("kumahon", prefs[PeerSync.HUB_APP])
         assertTrue(prefs[PeerSync.SINCE].orEmpty().let { it.contains("\"seq\"") && it.contains("\"keys\"") }, "seq and the key-set fingerprint are kept")
         p.partsCache = File(dir, "parts-cache.json")
-        assertTrue(p.sync(), p.status()) // the second sync sends since and takes a partial answer
-        assertTrue(p.sync(), p.status()) // the third sends its part versions too
+        assertTrue(p.sync(), p.status())
+        assertTrue(p.sync(), p.status())
         assertTrue(org.json.JSONObject(File(dir, "parts-cache.json").readText()).getJSONObject("progress").has(p.deviceName()), "the cache holds full parts")
 
-        // another app on the same hub: no cards; an old hub (no app): no cards either
         val (hoshi, _) = peer("Tab", h, SyncProtocol.HOSHI)
         assertTrue(hoshi.pair() is PeerSync.PairState.Paired)
         assertEquals("hoshi Tab", hoshi.deviceName()); assertEquals("kumahon Tab", p.deviceName())
@@ -107,7 +101,6 @@ class ProtocolHubTest {
         val body = file("Pixel-a1")
         val sync = post("/sync", body, mapOf("X-Device" to "Pixel-a1", "X-Sig" to PeerSync.sign("s".repeat(64), body.toString().toByteArray())))
         assertEquals("kumapie", sync.getString("app")); assertEquals(SyncProtocol.CAPS, sync.getJSONArray("caps").toList())
-        // a hub made without an app sends none
         assertFalse(HubStore(File(dir, "n.json"), "hub").merge(file("x")).has("app"))
     }
 }

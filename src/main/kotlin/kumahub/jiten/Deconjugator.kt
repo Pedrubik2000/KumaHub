@@ -1,4 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Deconjugator.cs
 package kumahub.jiten
 
 import org.json.JSONArray
@@ -7,10 +6,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-/**
- * Yomitan-style deconjugation: a breadth-first search over deconjugator.json's rules (resources/jiten, read through the
- * classloader so it works in JVM tests and on Android), with Jiten's two-generation result cache.
- */
 class Deconjugator(maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES) {
     data class DeconjugationCacheStats(
         val hits: Long, val misses: Long, val stores: Long, val evictions: Long,
@@ -109,7 +104,6 @@ class Deconjugator(maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES) {
         cacheEvictionCount.set(0)
     }
 
-    /** Ordered by text length descending, then ordinal; call sites must not re-sort. */
     fun deconjugate(text: String): List<DeconjugationForm> {
         tryGetCached(text)?.let { return it }
         if (text.isEmpty()) return emptyList()
@@ -120,7 +114,6 @@ class Deconjugator(maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES) {
     }
 
     private fun runBfs(text: String): List<DeconjugationForm> {
-        // seen doubles as the result set: every form reached is emitted, in discovery order
         val seen = HashSet<DeconjugationForm>(maxOf(text.length * 4, 32))
         val ordered = ArrayList<DeconjugationForm>(maxOf(text.length * 4, 32))
         var novel = ArrayList<DeconjugationForm>(20)
@@ -137,7 +130,6 @@ class Deconjugator(maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES) {
             }
             val t = novel; novel = newNovel; newNovel = t
         }
-        // Stable sort: same-text forms with different chains keep BFS discovery order
         return ordered.sortedWith(compareByDescending<DeconjugationForm> { it.text.length }.thenBy { it.text })
     }
 
@@ -187,7 +179,6 @@ class Deconjugator(maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES) {
         tags.addAll(form.tags)
         if (form.tags.isEmpty() && conTag != null) tags.add(conTag)
         if (decTag != null) tags.add(decTag)
-        // A text already on the chain keeps its first position
         val seenText = SeenTextNode.append(form.seenChain ?: SeenTextNode.append(null, form.text), newText)
         return DeconjugationForm(newText, form.originalText, tags.toTypedArray(), seenText, form.process + detail)
     }
@@ -214,25 +205,21 @@ class Deconjugator(maxCacheEntries: Int = DEFAULT_MAX_CACHE_ENTRIES) {
         private const val MAX_CACHEABLE_INPUT_LENGTH = 40
         private const val MAX_CACHED_FORMS_BASE = 64
         private const val MAX_CACHED_FORMS_PER_CHAR = 12
-        // Deconjugation shortens text; growth beyond this is spurious rule chaining
         private const val MAX_TEXT_GROWTH_FROM_ORIGINAL = 10
-        // Deepest real conjugation chain is ~6 steps (食べさせられたくなかったらしい)
         private const val MAX_CHAIN_DEPTH_ABOVE_INPUT_LENGTH = 6
 
-        /** The shared instance (C# Deconjugator.Instance). */
         val instance: Deconjugator by lazy { Deconjugator() }
 
         private fun loadRules(): Array<DeconjugationRule> {
             val json = Deconjugator::class.java.getResourceAsStream("/jiten/deconjugator.json")!!
                 .bufferedReader(Charsets.UTF_8).use { it.readText() }
-            // The file starts with // comments (System.Text.Json skipped them)
             val array = JSONArray(json.lines().filterNot { it.trimStart().startsWith("//") }.joinToString("\n"))
             return Array(array.length()) { i ->
                 val o = array.getJSONObject(i)
                 fun strings(key: String): Array<String>? = when (val v = o.opt(key)) {
                     is String -> arrayOf(v)
                     is JSONArray -> Array(v.length()) { v.getString(it) }
-                    else -> null // absent or JSON null
+                    else -> null
                 }
                 DeconjugationRule(
                     o.getString("type"), o.optString("contextrule").ifEmpty { null },

@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 
-/** The kuma3 / AnkiDroid layer: the arithmetic next to the other layers, and notes + cards -> known words. */
 class AnkiLayerTest {
     @TempDir lateinit var dir: File
     private val open = mutableListOf<SqlDb>()
@@ -54,8 +53,8 @@ class AnkiLayerTest {
     @Test fun stabilityThresholdBestCardWins() {
         val notes = listOf(note(1, "犬"), note(2, "猫"), note(3, "鳥"))
         val cards = listOf(
-            AnkiKnown.Card(1, 6.9, 100), AnkiKnown.Card(1, 7.0, 1), // best 7.0: known
-            AnkiKnown.Card(2, 6.99, 400), // stability wins over a long ivl
+            AnkiKnown.Card(1, 6.9, 100), AnkiKnown.Card(1, 7.0, 1),
+            AnkiKnown.Card(2, 6.99, 400),
             AnkiKnown.Card(3, null, null),
         )
         assertEquals(setOf("犬"), AnkiKnown.words(notes, cards))
@@ -72,12 +71,12 @@ class AnkiLayerTest {
 
     @Test fun wordFieldPicksMappedThenNamedThenSortThenFirst() {
         val lapis = listOf("Expression", "Reading", "Sentence")
-        assertEquals(2, AnkiKnown.wordFieldIndex(lapis, 0, mapped = "Sentence")) // the profile's own mapping wins
-        assertEquals(0, AnkiKnown.wordFieldIndex(lapis, 1, mapped = "Gone")) // mapped field not in this type: by name
-        assertEquals(1, AnkiKnown.wordFieldIndex(listOf("Meaning", "vocabulary", "Front"), 0)) // first named field, any case
+        assertEquals(2, AnkiKnown.wordFieldIndex(lapis, 0, mapped = "Sentence"))
+        assertEquals(0, AnkiKnown.wordFieldIndex(lapis, 1, mapped = "Gone"))
+        assertEquals(1, AnkiKnown.wordFieldIndex(listOf("Meaning", "vocabulary", "Front"), 0))
         assertEquals(1, AnkiKnown.wordFieldIndex(listOf("Back", "Front"), null))
-        assertEquals(2, AnkiKnown.wordFieldIndex(listOf("Kanji", "Mean", "Kana"), 2)) // no name: the sort field
-        assertEquals(0, AnkiKnown.wordFieldIndex(listOf("Kanji", "Mean"), 9)) // sort field out of range: the first
+        assertEquals(2, AnkiKnown.wordFieldIndex(listOf("Kanji", "Mean", "Kana"), 2))
+        assertEquals(0, AnkiKnown.wordFieldIndex(listOf("Kanji", "Mean"), 9))
         assertEquals(0, AnkiKnown.wordFieldIndex(listOf("単語", "意味"), null))
     }
 

@@ -6,14 +6,6 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Paths
 
-/**
- * The Kotlin port of Jiten's Parser.ParseText against Jiten's 1 434 gold segmentations (kumapie_plan.md item 26b),
- * exactly as Jiten.Tests/MorphologicalAnalyserTests.cs compares them: the DeckWords' OriginalText in order.
- * A measurement, not a pass/fail test: it runs only when KUMAPIE_JITEN_CASES (cases.json), KUMAPIE_SUDACHI_DIC and
- * KUMAPIE_JITEN_LEXICON are set (KUMAPIE_SUDACHI_USER: the user dictionary), prints the score and writes the failures
- * next to the cases (f_parser.txt, or KUMAPIE_JITEN_OUT).
- *   C:\dojo\work\jiten-port\run_parser.ps1
- */
 class JitenParserCasesTest {
     @Test fun passRate() {
         val cases = System.getenv("KUMAPIE_JITEN_CASES")?.let(::File)

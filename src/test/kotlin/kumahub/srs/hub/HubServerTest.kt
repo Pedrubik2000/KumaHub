@@ -19,7 +19,6 @@ import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.URL
 
-/** [HubServer] on 127.0.0.1 (free port) against kumahon's own [PeerSync] client, as two devices, plus raw requests for the error paths. */
 class HubServerTest {
     @TempDir lateinit var dir: File
     private val open = mutableListOf<SqlDb>()
@@ -46,7 +45,7 @@ class HubServerTest {
     private fun post(hub: HubServer, path: String, body: ByteArray, headers: Map<String, String> = emptyMap(), declared: Long? = null): Triple<Int, String, String?> =
         (URL("http://127.0.0.1:${hub.localPort}$path").openConnection() as HttpURLConnection).run {
             requestMethod = "POST"; doOutput = true
-            if (declared != null) setRequestProperty("Content-Length", "$declared") // the body is not sent: only the header is checked
+            if (declared != null) setRequestProperty("Content-Length", "$declared")
             else setFixedLengthStreamingMode(body.size)
             headers.forEach { (k, v) -> setRequestProperty(k, v) }
             try { if (declared == null) outputStream.use { it.write(body) } } catch (_: Exception) {}
@@ -72,15 +71,11 @@ class HubServerTest {
         assertEquals(1, h.store.eventCount())
         assertEquals(0, b.store.db.query("SELECT COUNT(*) FROM revlog") { it.int(0) }.first())
         assertTrue(b.peer.sync(), b.peer.status())
-        // B's answer carried A's event (matched to B's own card by key) ...
         assertEquals(1, b.store.db.query("SELECT COUNT(*) FROM revlog WHERE card = ?", arrayOf("${cb.id}")) { it.int(0) }.first())
-        // ... and A's carded entry (B sees the word as carded elsewhere)
         assertEquals(listOf("猫\tねこ"), b.store.carded().map { it.first })
-        // B rates; A's next sync takes B's review (full union, nothing filtered by device)
         b.store.rate(cb.id, 4)
         assertTrue(b.peer.sync(), b.peer.status()); assertTrue(a.peer.sync(), a.peer.status())
         assertEquals(2, a.store.db.query("SELECT COUNT(*) FROM revlog WHERE card = ?", arrayOf("${ca.id}")) { it.int(0) }.first())
-        // the file survives a restart: peers and events
         val again = HubStore(File(dir, "hub.json"), "kumahon hub")
         assertEquals(2, again.eventCount()); assertTrue(again.secretOf("kumahon A") != null)
     }
@@ -115,11 +110,9 @@ class HubServerTest {
         val newerA = JSONObject("""{"pos":{"e1":[9,200]},"watch":{"d1":40},"lookups":{},"marked":{}}""")
         val olderA = JSONObject("""{"pos":{"e1":[1,50]},"watch":{"d1":10},"lookups":{},"marked":{}}""")
         assertEquals(200, signed(h, a, file("kumahon A").put("progress", JSONObject().put("kumahon A", partA))).first)
-        // an older part for the same device does not replace it
         val r = signed(h, b, file("kumahon B").put("progress", JSONObject().put("kumahon A", olderA).put("kumahon B", partA)))
         val got = JSONObject(r.second).getJSONObject("progress")
         assertTrue(got.getJSONObject("kumahon A").similar(partA)); assertTrue(got.getJSONObject("kumahon B").similar(partA))
-        // a strictly newer one does
         val r2 = signed(h, a, file("kumahon A").put("progress", JSONObject().put("kumahon A", newerA)))
         assertTrue(JSONObject(r2.second).getJSONObject("progress").getJSONObject("kumahon A").similar(newerA))
     }
@@ -132,7 +125,6 @@ class HubServerTest {
         fun pers(t: Long, m: String) = JSONArray().put(JSONObject().put("lang", "ja").put("text", "w").put("target", "").put("reading", "").put("meaning", m).put("time", t).put("deleted", false))
         signed(h, a, file("kumahon A").put("known", known(10, "x")).put("carded", carded("D", 5, "k1")).put("personal", pers(5, "old"))
             .put("streams", JSONObject().put("alone_seen", JSONArray(listOf("a"))).put("alone_saved", """[{"id":"1"}]""")))
-        // equal/older known time, older carded, older personal: nothing replaced; streams are unions
         val r = JSONObject(signed(h, a, file("kumahon A").put("known", known(10, "y")).put("carded", carded("D", 4, "k2")).put("personal", pers(4, "older"))
             .put("streams", JSONObject().put("alone_seen", JSONArray(listOf("b"))).put("alone_saved", """[{"id":"2"}]"""))).second)
         assertEquals(listOf("x"), r.getJSONObject("known").getJSONObject("ja").getJSONArray("words").toList())
@@ -140,7 +132,6 @@ class HubServerTest {
         assertEquals("old", r.getJSONArray("personal").getJSONObject(0).getString("meaning"))
         assertEquals(setOf("a", "b"), r.getJSONObject("streams").getJSONArray("alone_seen").toList().toSet())
         assertEquals(2, JSONArray(r.getJSONObject("streams").getString("alone_saved")).length())
-        // newer ones replace (an empty key list clears: replace semantics)
         val r2 = JSONObject(signed(h, a, file("kumahon A").put("known", known(11, "y")).put("carded", carded("D", 6)).put("personal", pers(6, "new"))).second)
         assertEquals(listOf("y"), r2.getJSONObject("known").getJSONObject("ja").getJSONArray("words").toList())
         assertEquals(0, r2.getJSONObject("carded").getJSONObject("D").getJSONArray("keys").length())
@@ -162,13 +153,13 @@ class HubServerTest {
         val h = hub()
         val a = device("kumahon A", h); a.peer.pair()
         val ok = file("kumahon A").toString().toByteArray()
-        assertEquals(403, post(h, "/sync", ok, mapOf("X-Device" to "nobody", "X-Sig" to PeerSync.sign("s", ok))).first) // unpaired
-        assertEquals(403, post(h, "/sync", ok).first) // no header at all
-        assertEquals(403, signed(h, a, file("kumahon A"), sig = "00".repeat(32)).first) // bad signature
+        assertEquals(403, post(h, "/sync", ok, mapOf("X-Device" to "nobody", "X-Sig" to PeerSync.sign("s", ok))).first)
+        assertEquals(403, post(h, "/sync", ok).first)
+        assertEquals(403, signed(h, a, file("kumahon A"), sig = "00".repeat(32)).first)
         assertEquals(422, signed(h, a, JSONObject().put("format", "other").put("device", "x")).first)
         assertEquals(422, signed(h, a, file("kumahon A").put("person", "pedro")).first)
         assertEquals(422, signed(h, a, file("kumahon A").put("events", JSONArray().put(JSONObject().put("id", 1)))).first)
-        assertEquals(0, h.store.eventCount()) // the bad ones changed nothing
+        assertEquals(0, h.store.eventCount())
         java.net.Socket("127.0.0.1", h.localPort).use { s ->
             s.getOutputStream().write("POST /sync HTTP/1.1\r\nContent-Length: ${HubServer.MAX_BODY + 1L}\r\n\r\n".toByteArray())
             assertTrue(String(s.getInputStream().readBytes()).startsWith("HTTP/1.1 413 X"))

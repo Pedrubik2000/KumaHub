@@ -1,4 +1,3 @@
-// Ported from Jiten (github.com/Sirush/Jiten, Apache-2.0, commit 44b48a4): Jiten.Parser/Scoring/FormCandidateScorers.cs
 package kumahub.jiten
 
 import kotlin.math.max
@@ -15,7 +14,6 @@ internal object FormCandidateScorer {
         var surfaceMatchScore = SurfaceScorer.score(candidate, context)
         surfaceMatchScore += LemmaScorer.score(candidate, context, surfaceMatchScore)
 
-        // C#'s ref int: the penalties return (applied, new surface score)
         val (conjugatedIdentityPenaltyApplied, s1) = PenaltyScorer.applyConjugatedIdentityPenalty(candidate, context, surfaceMatchScore)
         surfaceMatchScore = s1
         val (expressionConflictPenaltyApplied, s2) = PenaltyScorer.applyExpressionConflictPenalty(candidate, context, surfaceMatchScore)
@@ -36,7 +34,6 @@ internal object FormCandidateScorer {
     }
 }
 
-/** C#'s Math.Round(x / 10f): float division, rounded half to even. */
 private fun roundTenth(rank: Int): Int = Math.rint((rank / 10f).toDouble()).toInt()
 
 internal object WordPriorityScorer {
@@ -62,13 +59,11 @@ internal object WordPriorityScorer {
         if (word.isFullyArchaic) {
             val hasFrequencyMarker = KanaScoringHelpers.hasFrequencyMarker(word.priorities)
             if (!hasFrequencyMarker) {
-                // Archaic pronouns (汝 なんじ) are common in modern literary/fantasy prose, so they get a softer penalty.
                 val isPronoun = PartOfSpeech.Pronoun in word.cachedPOS
                 wordScore -= if (isArchaicSentence) 50 else if (isPronoun) 100 else 350
             }
         }
 
-        // Any modern primary POS exempts (無し adj-ku also has n); "suf" doesn't, since a v2a-s word can also be a suffix.
         val posToCheck = candidate.effectivePos
         if (posToCheck.any { it in archaicPosTypes } && posToCheck.none { it in ModernPrimaryPos })
             wordScore -= if (isArchaicSentence) 15 else 75
@@ -77,15 +72,12 @@ internal object WordPriorityScorer {
 
         if (isSentenceInitial && word.partsOfSpeech.any { it == "adv" || it == "adv-to" }) wordScore += 10
 
-        // Separates the final particle な from homographs like the na-adjective ending.
         if (isSentenceFinal && word.partsOfSpeech.any { it == "prt" } &&
             candidate.formTextHiragana in SentenceFinalParticleSurfaces)
             wordScore += 25
 
-        // Unclass entries are uncategorised JMnedict names, a last resort outside name context.
         if (!isNameContext && word.partsOfSpeech.all { it == "unclass" }) wordScore -= 40
 
-        // Pure counters almost always follow a number, so homophones win elsewhere (色 いろ over counter ショク).
         if (word.partsOfSpeech.all { it == "ctr" }) wordScore -= 10
 
         val chainCount = candidate.deconjForm?.process?.size ?: 0
@@ -122,7 +114,6 @@ internal object EntryPriorityScorer {
             if ("spec2" in wordPri) entryPriorityScore += 2
         }
 
-        // Copulas (である, だ) lack the ichi1/news1 tags that would keep frequent verbs from crowding them out.
         if ("cop" in candidate.word.partsOfSpeech) entryPriorityScore += 20
 
         return entryPriorityScore
@@ -155,7 +146,6 @@ internal object FormPriorityScorer {
         if ("jiten" in priorities) formPriorityScore += 25
 
         if ("uk" in word.partsOfSpeech) {
-            // jiten is excluded: it's an internal priority, not public frequency evidence.
             val hasFreqMarker = KanaScoringHelpers.hasFrequencyMarker(wordPri, includeJiten = false)
             val ukBonus = if (hasFreqMarker) 10 else 3
             if (candidate.form.formType == JmDictFormType.KanaForm || isKanaSurface) formPriorityScore += ukBonus
@@ -181,15 +171,12 @@ internal object FormFlagScorer {
         val isPureKanaWord = word.forms.all { it.formType != JmDictFormType.KanjiForm }
         if (isPureKanaWord && form.formType == JmDictFormType.KanaForm && context.isKanaSurface) formFlagScore += 20
 
-        // JMDict orders readings by prevalence, so a secondary one (草花 そうか) must not beat そうか "I see"; uk is exempt.
         if (!isPureKanaWord && form.formType == JmDictFormType.KanaForm && context.isKanaSurface &&
             "uk" !in word.partsOfSpeech && !isFirstKanaReading(word, candidate.formTextHiragana))
             formFlagScore -= 15
 
-        // Exact-surface [exp, col] entries (こった = ことだ) beat homographs like こった "elaborate" (1238990) in speech.
         if (formMatchesSurface && "col" in word.partsOfSpeech && "exp" in word.partsOfSpeech) formFlagScore += 15
 
-        // Single-kana tokens are almost always grammatical, so a jiten kanji word (打 だ) must not win through its reading.
         if (!isPureKanaWord && form.formType == JmDictFormType.KanaForm && context.isKanaSurface &&
             context.surface.length == 1 && word.priorities?.contains("jiten") == true)
             formFlagScore -= 100
@@ -197,7 +184,6 @@ internal object FormFlagScorer {
         return formFlagScore
     }
 
-    /** Phonetic compare, so a katakana spelling of the primary reading (懐炉 カイロ) counts as primary. */
     private fun isFirstKanaReading(word: JmDictWord, formTextHiragana: String): Boolean {
         for (f in word.forms) {
             if (f.formType != JmDictFormType.KanaForm) continue
@@ -215,12 +201,9 @@ internal object SurfaceScorer {
 
         if (surface == formText) {
             score += 300
-            // A katakana-exact match is usually intended gairaigo (タンゴ over 単語's たんご).
             val isPureKatakana = surface.isNotEmpty() && surface.all { it in '゠'..'ヿ' }
             if (isPureKatakana) score += 10
         } else if (context.surfaceHiragana == candidate.formTextHiragana) {
-            // Hiragana → katakana folds hit different words (まま vs ママ), as do mixed → hiragana (ショートして → しょうとして).
-            // Katakana surface → hiragana form keeps the full bonus (gairaigo written in kana).
             val pureScriptDifference = KanaScoringHelpers.isPureKanaScriptDifference(surface, formText)
             if (if (JapaneseTextHelper.isAllHiragana(surface)) formText.any(JapaneseTextHelper::isKatakana)
                 else !pureScriptDifference && JapaneseTextHelper.isAllHiragana(formText) &&
@@ -260,7 +243,6 @@ internal object LemmaScorer {
 
         if (!dictionaryForm.isNullOrEmpty() && dictionaryForm != surface) {
             if (dictionaryForm == formText) {
-                // Sudachi and the deconjugator agreeing earns a higher floor so deep chains (来てない→来る) aren't crushed.
                 val deconjConfirmsDictForm = candidate.deconjForm != null && candidate.deconjForm.process.isNotEmpty() &&
                     candidate.deconjForm.text == context.dictionaryFormHiragana
                 val floor = if (deconjConfirmsDictForm) 0.8 else 0.3
@@ -279,7 +261,6 @@ internal object LemmaScorer {
 
                 if (word.forms.any { it.text == normalizedForm }) {
                     var normBonus = 50
-                    // A standalone kana token is not a bound suffix: ねえ must not become 姉 (n-suf) via its NormalizedForm.
                     if (context.isKanaSurface && KanaScoringHelpers.containsKanji(normalizedForm) &&
                         "n-suf" in word.partsOfSpeech && word.partsOfSpeech.none { it == "n" || it == "n-adv" || it == "n-t" })
                         normBonus = 10
@@ -291,7 +272,6 @@ internal object LemmaScorer {
         if (candidate.deconjForm?.text != null && existingSurfaceScore + score == 0) {
             val deconjHira = KanaScoringHelpers.toNormalizedHiragana(candidate.deconjForm.text, convertLongVowelMark = false)
             if (deconjHira == candidate.formTextHiragana) {
-                // Against a conflicting DictionaryForm, an unprioritized deconj match is spurious (背負っていた → 背負ってる exp).
                 val dictFormConflicts = !context.dictionaryForm.isNullOrEmpty() && context.dictionaryForm != context.surface &&
                     !KanaScoringHelpers.wordHasFormEquivalentTo(word, context.dictionaryForm)
                 if (!dictFormConflicts || KanaScoringHelpers.hasFrequencyMarker(word.priorities))
@@ -302,7 +282,6 @@ internal object LemmaScorer {
     }
 }
 
-/** C#'s `ref int surfaceMatchScore` becomes a returned (applied, surfaceMatchScore) pair. */
 internal object PenaltyScorer {
     fun applyConjugatedIdentityPenalty(
         candidate: FormCandidate, context: FormScoringContext, surfaceMatchScore: Int,
@@ -316,30 +295,23 @@ internal object PenaltyScorer {
             val isInflectable = KanaScoringHelpers.isInflectableVerbOrAdj(posToCheck)
 
             if (!isInflectable) {
-                // Expressions are handled by ApplyExpressionConflictPenalty.
                 if (posToCheck.any { it == "exp" || it == "on-mim" }) return false to s
 
-                // Sudachi gives numerals (一つ) DictionaryForm=つ, the counter, not a conjugation base.
                 if (posToCheck.any { it == "num" }) return false to s
 
-                // Frequent adverbs (悪しからず ichi1) are fixed forms; their DictionaryForm comes from a Sudachi sub-token.
                 val isAdverb = posToCheck.any { it == "adv" || it == "adv-to" }
                 if (isAdverb && KanaScoringHelpers.hasFrequencyMarker(candidate.word.priorities)) return false to s
 
-                // Particle で gets DictionaryForm=だ but isn't a conjugation; kanji particle forms (許し for ばかし) stay penalised.
                 val isParticle = posToCheck.any { it == "prt" }
                 if (isParticle && context.isKanaSurface) return false to s
 
-                // adj-pn/adj-t (亡き, 堂々たる) are exempt only when DictionaryForm is their own form, not another word's (させる→する).
                 val isAdnominal = posToCheck.any { it == "adj-pn" || it == "adj-t" }
                 if (isAdnominal && KanaScoringHelpers.wordHasFormEquivalentTo(candidate.word, context.dictionaryForm))
                     return false to s
 
-                // Sudachi reads suffix たまえ (食べたまえ) as 給う's imperative; its 非自立可能 flag marks the auxiliary use.
                 val isBoundSuffix = posToCheck.any { it == "suf" } && posToCheck.none { it == "n" || it == "n-adv" || it == "n-t" }
                 if (isBoundSuffix && context.isSudachiPossibleDependant) return false to s
 
-                // Classical き-forms (悪しき) get the modern い-adjective as DictionaryForm, but the き entry is the right word.
                 if ((isAdnominal || "adj-f" in posToCheck) && candidate.form.text.endsWith('き')) {
                     val attributiveStem = candidate.form.text.dropLast(1)
                     if (context.dictionaryForm == attributiveStem || context.dictionaryForm == attributiveStem + "い" ||
@@ -347,13 +319,10 @@ internal object PenaltyScorer {
                         return false to s
                 }
 
-                // A DictionaryForm outside this word's forms names another word: noun 答え must not beat verb 答える.
                 val nounHasDictForm = KanaScoringHelpers.wordHasFormEquivalentTo(candidate.word, context.dictionaryForm)
                 if (!nounHasDictForm) {
-                    // An interjection (やった) is never a verb form, so -300 fully cancels its surface bonus.
                     if (posToCheck.any { it == "int" }) return true to (s - 300)
 
-                    // Ichidan stems often stand alone as nouns (目覚め) or prefixes (生き); godan masu-stems (立ち) are verbal.
                     if (!context.sudachiReading.isNullOrEmpty() && !context.isKanaSurface &&
                         context.dictionaryForm == context.surface + "る") {
                         val sudachiHira = KanaScoringHelpers.toNormalizedHiragana(context.sudachiReading, convertLongVowelMark = false)
@@ -367,7 +336,6 @@ internal object PenaltyScorer {
                         }
                     }
 
-                    // adj-pn/adj-t/aux-v (無き, 如く) get archaic-base DictionaryForms; plain nouns (支店 as してん) get the full -300.
                     val isNonNounWithLegitimateForm = posToCheck.any { it == "adj-pn" || it == "adj-t" || it == "aux-v" }
                     s -= if (isNonNounWithLegitimateForm) 200 else 300
                     return true to s
@@ -375,14 +343,11 @@ internal object PenaltyScorer {
                 return false to s
             }
 
-            // adj-ix base forms aren't other words' conjugations, even when Sudachi reads いい as いう.
             if (posToCheck.any { it == "adj-ix" }) return false to s
 
-            // Frequent fixed expressions (いけない ichi1) keep their exact match though Sudachi reads いける+ない.
             val isInflectableExpression = posToCheck.any { it == "exp" || it == "on-mim" }
             if (isInflectableExpression && KanaScoringHelpers.hasFrequencyMarker(candidate.word.priorities)) return false to s
 
-            // Words owning the DictionaryForm (食べ from 食べる) get -200; unrelated ones (一転 for いってん ← いう) get -300.
             val inflectableHasDictForm = KanaScoringHelpers.wordHasFormEquivalentTo(candidate.word, context.dictionaryForm)
             s -= if (inflectableHasDictForm) 200 else 300
             return true to s
@@ -405,7 +370,6 @@ internal object PenaltyScorer {
 
         val dictFormMatchesWord = KanaScoringHelpers.wordHasFormEquivalentTo(candidate.word, context.dictionaryForm)
         if (!dictFormMatchesWord) {
-            // A DictionaryForm prefixing the surface signals a dialectal or auxiliary base (Kansai や → やろ), so softer.
             val dfh = context.dictionaryFormHiragana
             val dictFormIsPrefixOfSurface = !dfh.isNullOrEmpty() && context.surfaceHiragana.length > dfh.length &&
                 context.surfaceHiragana.startsWith(dfh)
@@ -416,7 +380,6 @@ internal object PenaltyScorer {
 }
 
 internal object ScriptScorer {
-    // Superlinear by common-prefix length: 5*n*(n+1)/2 for kanji forms, 3*n*(n+1)/2 for kana, capped at n=5.
     private val KanjiScale = intArrayOf(0, 5, 15, 30, 50, 75)
     private val KanaScale = intArrayOf(0, 3, 9, 18, 30, 45)
 
@@ -439,7 +402,6 @@ internal object ScriptScorer {
             }
         }
 
-        // Prefix overlap is coincidental when DictionaryForm names another word (noun 気づかれ vs passive of 気づく).
         if (scriptScore > 15 && KanaScoringHelpers.dictFormPointsToDifferentWord(context, word)) scriptScore = min(scriptScore, 15)
 
         return scriptScore
@@ -517,23 +479,18 @@ internal object ReadingScorer {
 
         if (identityPenaltyApplied && readingMatchScore > 0) readingMatchScore = 0
 
-        // Multi-reading kanji (得る える/うる) aren't crushed by Sudachi's pick, which also skips the 0.3 surface slash.
-        // A bare single kanji qualifies without frequency data: Sudachi must pick some reading (智→サトシ).
         if (readingMatchScore < 0 && candidate.form.formType == JmDictFormType.KanjiForm && context.surface == candidate.form.text &&
             (KanaScoringHelpers.hasFrequencyMarker(candidate.word.priorities) || context.surface.length == 1))
             readingMatchScore = 0
 
-        // A name agreeing with Sudachi's name lemma on a bare kanji is circular (仁も義も礼も智も is the noun, not サトシ).
         if (readingMatchScore > 0 && !context.isKanaSurface && context.surface.length == 1 && !context.isNameContext &&
             PartOfSpeech.Name in candidate.word.cachedPOS)
             readingMatchScore = 0
 
-        // A Sudachi 人名 guess on a bare kanji is a name reading; it must not vouch for a common noun (忍 → fern しのぶ).
         if (readingMatchScore > 0 && !context.isKanaSurface && context.surface.length == 1 && context.isSudachiNameGuess &&
             PartOfSpeech.Name !in candidate.word.cachedPOS)
             readingMatchScore = 0
 
-        // Sudachi normalizes bare kanji to an okurigana lemma (改 → 改め); that reading must not beat 改 かい.
         if (readingMatchScore != 0 && sudachiNormalizedBareKanjiToOkurigana(context)) readingMatchScore = 0
 
         return readingMatchScore
@@ -560,7 +517,6 @@ internal object ReadingPosHelper {
         return result
     }
 
-    // stagk and stagr share one flat index list, so a restriction only excludes forms of its own type (kanji vs kana).
     private fun appliesToReading(word: JmDictWord, definition: JmDictDefinition, readingIndex: Int): Boolean {
         val restrictions = definition.restrictedToReadingIndices
         if (restrictions.isNullOrEmpty()) return true
@@ -673,10 +629,8 @@ internal object PosAffinityScorer {
 
         var score = 25
 
-        // A noun+suffix hybrid (ゲ [n-suf, n]) must not beat a pure suffix (げ) via noun-particle synergy.
         if (context.sudachiPOS == PartOfSpeech.Suffix && PosMask.has(candidate.word.cachedPOSMask, PosMask.NounLike)) score -= 50
 
-        // A DictionaryForm's godan row rules out other rows (こく v5k vs こる v5r).
         if (context.sudachiPOS == PartOfSpeech.Verb && !context.dictionaryForm.isNullOrEmpty() &&
             context.dictionaryForm != context.surface) {
             val expectedTag = inferGodanTag(context.dictionaryForm)
@@ -686,15 +640,12 @@ internal object PosAffinityScorer {
             }
         }
 
-        // Suru nouns conjugate only via する: 遺棄 いき must not match いきました (行く).
         val dfh = context.dictionaryFormHiragana
         if (context.sudachiPOS == PartOfSpeech.Verb && candidate.form.formType == JmDictFormType.KanaForm &&
             "vs" in candidate.word.partsOfSpeech && candidate.word.partsOfSpeech.none { it in NonSuruVerbTags } &&
-            // Exempts DictionaryForm = form + する, or キスさせてくれ resolves to 記す.
             !(dfh != null && dfh.length > 2 && dfh.endsWith("する") && candidate.formTextHiragana + "する" == dfh))
             score -= 60
 
-        // Sudachi 非自立可能 marks auxiliary use (te-form + くれる → 呉れる, not 暮れる).
         if (context.isSudachiPossibleDependant && context.sudachiPOS == PartOfSpeech.Verb)
             score += if ("aux-v" in candidate.word.partsOfSpeech) 30 else -30
 
@@ -712,7 +663,7 @@ internal object PosAffinityScorer {
             'ぶ' -> "v5b"
             'む' -> "v5m"
             'う' -> "v5u"
-            else -> null // る is ambiguous between v5r and v1
+            else -> null
         }
     }
 }
