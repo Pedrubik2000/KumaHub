@@ -72,6 +72,11 @@ class Srs(val db: SqlDb, private val device: String) {
             (if (reviewedOnly) " AND due IS NOT NULL" else "") +
             if (withMedia) " AND fields LIKE '%[audio:%' AND fields LIKE '%<img%'" else "", arrayOf("$time")) { it.int(0) }.first()
 
+    /** [dueCount] for all cards and for [reviewedOnly] ones in ONE pass (kumapie TV Home needs both at cold start: two scans cost ~0.4 s more). */
+    fun dueCounts(time: Long, withMedia: Boolean = false): DueCounts = db.query(
+        "SELECT COUNT(*), IFNULL(SUM(due IS NOT NULL), 0) FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND IFNULL(due, 0) <= CAST(? AS INTEGER)" +
+            if (withMedia) " AND fields LIKE '%[audio:%' AND fields LIKE '%<img%'" else "", arrayOf("$time")) { DueCounts(it.int(0), it.int(1)) }.first()
+
     /**
      * Called after a [rate] or an [undo] ends its own transaction (kumapie: schedule a device sync). Inside a caller's
      * outer `db.tx` that is BEFORE the commit, and the work may still roll back: only schedule work here, never read or send rows.
@@ -593,3 +598,6 @@ data class JitenState(val time: Long, val top: Int, val sets: List<String>, val 
 
 /** Words per layer on this device; [total] = distinct union (marks: only those marked known). */
 data class KnownLayers(val kumapie: Int, val jiten: Int, val marks: Int, val total: Int, val anki: Int = 0)
+
+/** [all]: due by the time asked, never-rated cards included; [reviewed]: only the ones rated before. */
+data class DueCounts(val all: Int, val reviewed: Int)
