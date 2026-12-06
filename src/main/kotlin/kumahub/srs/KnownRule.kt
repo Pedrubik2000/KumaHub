@@ -35,6 +35,6 @@ object KnownRule {
     /** Each layer's words once, in order: a word is counted in the first layer holding it; [unknown] words are in none. [read] = table, column -> its values. */
     fun layers(unknown: Set<String>, read: (String, String) -> Set<String>): List<Set<String>> {
         val seen = HashSet<String>()
-        return LAYERS.map { (t, c) -> read(t, c).mapTo(HashSet()) { it.substringBefore('	') }.apply { removeAll(unknown); removeAll(seen); seen += this } }
+        return LAYERS.map { (t, c) -> read(t, c).mapTo(HashSet()) { it.substringBefore('\t') }.apply { removeAll(unknown); removeAll(seen); seen += this } }
     }
 }
