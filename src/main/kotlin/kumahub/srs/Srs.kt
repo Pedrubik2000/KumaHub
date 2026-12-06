@@ -68,13 +68,13 @@ class Srs(val db: SqlDb, private val device: String) {
      * picture in their fields (kumapie's Review shows only those).
      */
     fun dueCount(time: Long, withMedia: Boolean = false, reviewedOnly: Boolean = false): Int = db.query(
-        "SELECT COUNT(*) FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND IFNULL(due, 0) <= CAST(? AS INTEGER)" +
+        "SELECT COUNT(*) FROM cards WHERE (due IS NULL OR due <= CAST(? AS INTEGER)) AND (' ' || tags || ' ') NOT LIKE '% $DELETED %'" +
             (if (reviewedOnly) " AND due IS NOT NULL" else "") +
             if (withMedia) " AND fields LIKE '%[audio:%' AND fields LIKE '%<img%'" else "", arrayOf("$time")) { it.int(0) }.first()
 
     /** [dueCount] for all cards and for [reviewedOnly] ones in ONE pass (kumapie TV Home needs both at cold start: two scans cost ~0.4 s more). */
     fun dueCounts(time: Long, withMedia: Boolean = false): DueCounts = db.query(
-        "SELECT COUNT(*), IFNULL(SUM(due IS NOT NULL), 0) FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND IFNULL(due, 0) <= CAST(? AS INTEGER)" +
+        "SELECT COUNT(*), IFNULL(SUM(due IS NOT NULL), 0) FROM cards WHERE (due IS NULL OR due <= CAST(? AS INTEGER)) AND (' ' || tags || ' ') NOT LIKE '% $DELETED %'" +
             if (withMedia) " AND fields LIKE '%[audio:%' AND fields LIKE '%<img%'" else "", arrayOf("$time")) { DueCounts(it.int(0), it.int(1)) }.first()
 
     /**
@@ -533,6 +533,8 @@ class Srs(val db: SqlDb, private val device: String) {
                 id INTEGER PRIMARY KEY, card INTEGER NOT NULL, time INTEGER NOT NULL,
                 title TEXT, volume TEXT, page INTEGER, sentence TEXT, image TEXT)""",
             "CREATE INDEX IF NOT EXISTS contexts_card ON contexts(card)",
+            // [dueCount] / [dueCounts] find due cards through it (kumapie TV Home cold start, 2026-12-06; older db files get it here).
+            "CREATE INDEX IF NOT EXISTS cards_due ON cards(due)",
             // What kumapie's last sync answer says is known ([KnownWords]): replaced whole on each sync.
             "CREATE TABLE IF NOT EXISTS known_words (entry TEXT PRIMARY KEY)",
             // The words whose newest mark (any device) says known ([KnownWords.marks]): a mark beats the word's card when colouring ([WordColourer]).
