@@ -53,7 +53,7 @@ class PeerSyncHubTest {
 
     private fun peer(hub: Hub): PeerSync {
         val m = HashMap<String, String?>(mapOf(PeerSync.PAIRED to "true", PeerSync.SECRET to secret, PeerSync.DEVICE_NAME to "kumahon tab", PeerSync.HUB to "127.0.0.1:${hub.server.address.port}"))
-        return PeerSync(object : PeerPrefs { override fun get(k: String) = m[k]; override fun put(k: String, v: String?) { m[k] = v } }, { store }, "m")
+        return PeerSync(m.asPrefs(), { store }, "m")
     }
 
     private fun imp(vararg w: String) = KnownImport(0, w.toSet())

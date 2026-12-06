@@ -20,7 +20,7 @@ class PeerSyncApplyTest {
     private val store by lazy { Srs(JdbcSqlDb(File(dir, "p.db")).also { open += it }, "kumahon tab") }
     private val prefs = HashMap<String, String?>(mapOf(PeerSync.PAIRED to "true", PeerSync.SECRET to "s", PeerSync.DEVICE_NAME to "kumahon tab", PeerSync.HUB to "h:1"))
     private val peer by lazy {
-        PeerSync(object : PeerPrefs { override fun get(k: String) = prefs[k]; override fun put(k: String, v: String?) { prefs[k] = v } }, { store }, "m")
+        PeerSync(prefs.asPrefs(), { store }, "m")
             .also { it.partsCache = File(dir, "parts.json") }
     }
 

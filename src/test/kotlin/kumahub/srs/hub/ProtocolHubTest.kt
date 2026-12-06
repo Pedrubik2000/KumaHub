@@ -1,7 +1,7 @@
 package kumahub.srs.hub
 
+import kumahub.srs.asPrefs
 import kumahub.srs.JdbcSqlDb
-import kumahub.srs.PeerPrefs
 import kumahub.srs.PeerSync
 import kumahub.srs.Srs
 import kumahub.srs.SqlDb
@@ -40,7 +40,7 @@ class ProtocolHubTest {
     private fun peer(model: String, hub: HubServer, app: String): Pair<PeerSync, MutableMap<String, String?>> {
         val store = Srs(JdbcSqlDb(File(dir, "$app-$model.db")).also { open += it }, model)
         val prefs = HashMap<String, String?>(mapOf(PeerSync.HUB to "127.0.0.1:${hub.localPort}"))
-        return PeerSync(object : PeerPrefs { override fun get(k: String) = prefs[k]; override fun put(k: String, v: String?) { prefs[k] = v } }, { store }, model, app) to prefs
+        return PeerSync(prefs.asPrefs(), { store }, model, app) to prefs
     }
 
     @Test fun aReadingOnlyChangeIsNewerAndOldPartsCompareAsBefore() {

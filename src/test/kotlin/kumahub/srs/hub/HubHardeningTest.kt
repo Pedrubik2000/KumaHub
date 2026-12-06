@@ -1,7 +1,7 @@
 package kumahub.srs.hub
 
+import kumahub.srs.asPrefs
 import kumahub.srs.JdbcSqlDb
-import kumahub.srs.PeerPrefs
 import kumahub.srs.PeerSync
 import kumahub.srs.Srs
 import kumahub.srs.SqlDb
@@ -58,7 +58,7 @@ class HubHardeningTest {
         h.store.addPeer("kumahon hub", secret) // what HubHost.start does
         val store = Srs(JdbcSqlDb(File(dir, "own.db")).also { open += it }, "kumahon hub")
         val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to "kumahon hub", PeerSync.PAIRED to "true", PeerSync.SECRET to secret, PeerSync.HUB to "127.0.0.1:${h.localPort}"))
-        val peer = PeerSync(object : PeerPrefs { override fun get(k: String) = prefs[k]; override fun put(k: String, v: String?) { prefs[k] = v } }, { store }, "m")
+        val peer = PeerSync(prefs.asPrefs(), { store }, "m")
         assertTrue(peer.sync(), peer.status())
         assertTrue(asked.isEmpty())
     }

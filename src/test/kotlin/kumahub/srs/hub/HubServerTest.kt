@@ -1,7 +1,7 @@
 package kumahub.srs.hub
 
+import kumahub.srs.asPrefs
 import kumahub.srs.JdbcSqlDb
-import kumahub.srs.PeerPrefs
 import kumahub.srs.PeerSync
 import kumahub.srs.Srs
 import kumahub.srs.SqlDb
@@ -37,7 +37,7 @@ class HubServerTest {
     private fun device(name: String, hub: HubServer): Device {
         val store = Srs(JdbcSqlDb(File(dir, "$name.db")).also { open += it }, name)
         val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to name, PeerSync.HUB to "127.0.0.1:${hub.localPort}"))
-        val peer = PeerSync(object : PeerPrefs { override fun get(k: String) = prefs[k]; override fun put(k: String, v: String?) { prefs[k] = v } }, { store }, "m")
+        val peer = PeerSync(prefs.asPrefs(), { store }, "m")
         return Device(name, store, prefs, peer)
     }
 
