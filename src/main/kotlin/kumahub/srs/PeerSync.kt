@@ -248,6 +248,90 @@ class PeerSync(
         state
     }
 
+    /** What [buildRequest] made and [apply] needs again: the signed body and the facts the answer is read against. */
+    internal class Req(val body: ByteArray, val device: String, val events: JSONArray, val upload: JSONArray, val keyed: List<JSONObject>, val upto: Long?, val sent: JSONObject?, val keySet: Int, val cut: Long)
+
+    /** Our events, key set, upload cut, `since` claim and the request body. Reads the store and the parts cache; writes nothing but the cache memo. */
+    internal fun buildRequest(store: Srs): Req {
+        val dump = store.dump()
+        val keys = HashMap<Long, String>()
+        for (c in store.cards()) keyOf(c)?.let { keys[c.id] = it }
+        val events = JSONArray()
+        val rows = dump.getJSONArray("revlog")
+        val mine = List(rows.length()) { rows.getJSONObject(it) }.sortedBy { it.getLong("id") }
+        for (r in mine) keys[r.getLong("card")]?.let { k ->
+            events.put(JSONObject().put("id", r.getLong("id")).put("key", k).put("time", r.getLong("time")).put("ease", r.getInt("rating")).put("device", r.optString("device")))
+        }
+        val device = deviceName()
+        // no "cards": card content never leaves kumahon, only rating events and card keys (Pedro 2026-11-26)
+        val (read, books) = places?.invoke() ?: (emptyMap<String, JSONObject>() to emptyMap())
+        // `pick` keeps only events for keys we have: a key new since then (a mined card, an edited reading) needs the earlier events
+        // of other devices too, so a changed key set sends no since (one full answer)
+        val keySet = keys.values.toSortedSet().hashCode()
+        val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
+        val keyed = List(events.length()) { events.getJSONObject(it) } // only rows with a key ever go to the hub
+        // upload only the events from the last cut on while the hub holds every older one (kumapie's DeviceSince.eventsToSend):
+        // same hub and keys (since), and no older event appeared or went here since (an import, a deleted card)
+        val upto = since?.optLong("upto", 0L)?.takeIf { it > 0 && older(keyed, it) == since.optString("older") }
+        val upload = if (upto == null) events else JSONArray().also { o -> for (i in 0 until events.length()) events.getJSONObject(i).takeIf { it.getLong("id") >= upto }?.let(o::put) }
+        val cut = Srs.newId(System.currentTimeMillis() - UPLOAD_MARGIN_MS) / 1000 * 1000
+        val cache = partsCache?.let { f -> partsMem?.takeIf { it.first == f }?.second ?: f.takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText(Charsets.UTF_8)) }.getOrNull() }?.also { partsMem = f to it } }
+            ?.takeIf { it.optString("hub") == hub() }
+        val epoch = since?.optString("epoch") ?: cache?.optString("epoch")
+        val sent = cache?.takeIf { it.optString("epoch") == epoch }
+        val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
+            .apply {
+                // the cache's part versions go as since (DeltaSync.claim)
+                if (epoch != null) put("since", DeltaSync.claim(epoch, since?.optLong("seq"), sent))
+            }
+            .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
+            .put("events", upload).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
+            .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
+            .toString().toByteArray(Charsets.UTF_8)
+        return Req(body, device, events, upload, keyed, upto, sent, keySet, cut)
+    }
+
+    /** Takes kumapie's answer into the store, in order: parts cache, hub app, FSRS, carded, events, known words, known list; SINCE last, so a failed sync resends. Writes the status line. */
+    internal fun apply(store: Srs, answer: JSONObject, req: Req) {
+        val device = req.device; val events = req.events; val upload = req.upload; val keyed = req.keyed; val sent = req.sent; val keySet = req.keySet; val cut = req.cut
+        partsCache?.let { f -> fullParts(answer, sent, f) }
+        prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
+        // kumapie's FSRS parameters, as its own devices take them (DeviceFiles.takeFsrs): same revlog, same schedule.
+        answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }
+        answer.optJSONObject("carded")?.let { store.takeCarded(it, device) }
+        val theirs = answer.optJSONArray("events") ?: JSONArray()
+        val incoming = List(theirs.length()) { theirs.getJSONObject(it) }
+        // Our cards and revlog may have changed while the request ran: read them again before inserting.
+        val ours = byKey(store.cards().map { it.id to keyOf(it) })
+        val take = pick(incoming, { it.optLong("id", -1) }, { it.optString("key") }, store.revlogIds(), ours)
+        if (take.isNotEmpty()) store.take(take)
+        // The words kumapie counts as known (an older kumapie without these keys: the list stays as it was).
+        if (answer.has("events") || answer.has("known")) {
+            // always: it also applies a local Jiten delta and refills a list forgotten by a new pairing
+            store.takeShared(answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time") ?: 0, KnownWords.words(answer))
+        }
+        // Rebuilding the known + marked lists costs ~0.3 s (18 k words): skip it when nothing they're built from changed since the
+        // last time in this process: same hub epoch and event count, same part versions, known time, FSRS, shared list and own marks.
+        val sig = answer.optJSONObject("seq")?.takeIf { answer.has("parts") }?.let { q ->
+            // a partial answer's known words come from `reviewed` (its version is in parts), not the events: new events alone change nothing
+            listOf(hub(), q.optString("epoch"), if (answer.optBoolean("partial")) -1L else q.optLong("top"), answer.optJSONObject("parts"), answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time"),
+                answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG), answer.has("known"), store.sharedTime(), store.myMarks().hashCode()).toString()
+        }
+        if ((answer.has("events") || answer.has("known")) && (sig == null || sig != knownSig)) {
+            val known = KnownWords.of(answer, store.fsrs, store.sharedWords().takeIf { answer.has("known") })
+            store.replaceKnown(known)
+            store.replaceMarked(KnownWords.marks(answer.optJSONObject("progress"), store.myMarks()))
+            log("known words from kumapie: ${known.size}")
+            knownSig = sig
+        }
+        // only now: a sync that failed above must get the same events again next time
+        answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet)
+            // a cut only after a partial answer: the hub took our epoch, so it is the store that holds what we sent (a reset hub = all again)
+            .apply { if (answer.optBoolean("partial")) put("upto", cut).put("older", older(keyed + take.map { it.first }, cut)) }.toString()) }
+        say("ok: sent ${upload.length()}, took ${take.size}")
+        log("sync with kumapie ok: sent ${upload.length()} of ${events.length()}, took ${take.size}")
+    }
+
     /**
      * One exchange with kumapie: our events and card keys out, its events in. Not paired = nothing done. One at a time. Never throws:
      * false (and the reason in [status]) on any failure; a 403 means kumapie forgot us: unpaired, [pair] again. Blocking.
@@ -257,42 +341,8 @@ class PeerSync(
         try {
             val secret = prefs.get(SECRET) ?: return false
             val store = openStore()
-            val dump = store.dump()
-            val keys = HashMap<Long, String>()
-            for (c in store.cards()) keyOf(c)?.let { keys[c.id] = it }
-            val events = JSONArray()
-            val rows = dump.getJSONArray("revlog")
-            val mine = List(rows.length()) { rows.getJSONObject(it) }.sortedBy { it.getLong("id") }
-            for (r in mine) keys[r.getLong("card")]?.let { k ->
-                events.put(JSONObject().put("id", r.getLong("id")).put("key", k).put("time", r.getLong("time")).put("ease", r.getInt("rating")).put("device", r.optString("device")))
-            }
-            val device = deviceName()
-            // no "cards": card content never leaves kumahon, only rating events and card keys (Pedro 2026-11-26)
-            val (read, books) = places?.invoke() ?: (emptyMap<String, JSONObject>() to emptyMap())
-            // `pick` keeps only events for keys we have: a key new since then (a mined card, an edited reading) needs the earlier events
-            // of other devices too, so a changed key set sends no since (one full answer)
-            val keySet = keys.values.toSortedSet().hashCode()
-            val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
-            val keyed = List(events.length()) { events.getJSONObject(it) } // only rows with a key ever go to the hub
-            // upload only the events from the last cut on while the hub holds every older one (kumapie's DeviceSince.eventsToSend):
-            // same hub and keys (since), and no older event appeared or went here since (an import, a deleted card)
-            val upto = since?.optLong("upto", 0L)?.takeIf { it > 0 && older(keyed, it) == since.optString("older") }
-            val upload = if (upto == null) events else JSONArray().also { o -> for (i in 0 until events.length()) events.getJSONObject(i).takeIf { it.getLong("id") >= upto }?.let(o::put) }
-            val cut = Srs.newId(System.currentTimeMillis() - UPLOAD_MARGIN_MS) / 1000 * 1000
-            val cache = partsCache?.let { f -> partsMem?.takeIf { it.first == f }?.second ?: f.takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText(Charsets.UTF_8)) }.getOrNull() }?.also { partsMem = f to it } }
-                ?.takeIf { it.optString("hub") == hub() }
-            val epoch = since?.optString("epoch") ?: cache?.optString("epoch")
-            val sent = cache?.takeIf { it.optString("epoch") == epoch }
-            val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
-                .apply {
-                    // the cache's part versions go as since (DeltaSync.claim)
-                    if (epoch != null) put("since", DeltaSync.claim(epoch, since?.optLong("seq"), sent))
-                }
-                .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
-                .put("events", upload).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
-                .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
-                .toString().toByteArray(Charsets.UTF_8)
-            val a = post("http://${hub()}/sync", body, mapOf("X-Device" to device, "X-Sig" to sign(secret, body)))
+            val req = buildRequest(store)
+            val a = post("http://${hub()}/sync", req.body, mapOf("X-Device" to req.device, "X-Sig" to sign(secret, req.body)))
             if (a.status == 403) {
                 prefs.put(PAIRED, "false"); prefs.put(SECRET, null)
                 say("kumapie no longer knows this device: pair again")
@@ -302,43 +352,8 @@ class PeerSync(
             check(verify(secret, a.body, a.sig)) { "wrong signature from kumapie: pair again" }
             val answer = JSONObject(String(a.body))
             // a cut upload answered in full: the hub lost our epoch (reset, another kumapie): send everything now, not one sync late
-            if (upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return sync() }
-            partsCache?.let { f -> fullParts(answer, sent, f) }
-            prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
-            // kumapie's FSRS parameters, as its own devices take them (DeviceFiles.takeFsrs): same revlog, same schedule.
-            answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }
-            answer.optJSONObject("carded")?.let { store.takeCarded(it, device) }
-            val theirs = answer.optJSONArray("events") ?: JSONArray()
-            val incoming = List(theirs.length()) { theirs.getJSONObject(it) }
-            // Our cards and revlog may have changed while the request ran: read them again before inserting.
-            val ours = byKey(store.cards().map { it.id to keyOf(it) })
-            val take = pick(incoming, { it.optLong("id", -1) }, { it.optString("key") }, store.revlogIds(), ours)
-            if (take.isNotEmpty()) store.take(take)
-            // The words kumapie counts as known (an older kumapie without these keys: the list stays as it was).
-            if (answer.has("events") || answer.has("known")) {
-                // always: it also applies a local Jiten delta and refills a list forgotten by a new pairing
-                store.takeShared(answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time") ?: 0, KnownWords.words(answer))
-            }
-            // Rebuilding the known + marked lists costs ~0.3 s (18 k words): skip it when nothing they're built from changed since the
-            // last time in this process: same hub epoch and event count, same part versions, known time, FSRS, shared list and own marks.
-            val sig = answer.optJSONObject("seq")?.takeIf { answer.has("parts") }?.let { q ->
-                // a partial answer's known words come from `reviewed` (its version is in parts), not the events: new events alone change nothing
-                listOf(hub(), q.optString("epoch"), if (answer.optBoolean("partial")) -1L else q.optLong("top"), answer.optJSONObject("parts"), answer.optJSONObject("known")?.optJSONObject(Srs.LANG)?.optLong("time"),
-                    answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG), answer.has("known"), store.sharedTime(), store.myMarks().hashCode()).toString()
-            }
-            if ((answer.has("events") || answer.has("known")) && (sig == null || sig != knownSig)) {
-                val known = KnownWords.of(answer, store.fsrs, store.sharedWords().takeIf { answer.has("known") })
-                store.replaceKnown(known)
-                store.replaceMarked(KnownWords.marks(answer.optJSONObject("progress"), store.myMarks()))
-                log("known words from kumapie: ${known.size}")
-                knownSig = sig
-            }
-            // only now: a sync that failed above must get the same events again next time
-            answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet)
-                // a cut only after a partial answer: the hub took our epoch, so it is the store that holds what we sent (a reset hub = all again)
-                .apply { if (answer.optBoolean("partial")) put("upto", cut).put("older", older(keyed + take.map { it.first }, cut)) }.toString()) }
-            say("ok: sent ${upload.length()}, took ${take.size}")
-            log("sync with kumapie ok: sent ${upload.length()} of ${events.length()}, took ${take.size}")
+            if (req.upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return sync() }
+            apply(store, answer, req)
             true
         } catch (e: Exception) {
             log("sync with kumapie failed: $e")

@@ -5,6 +5,8 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 
 class DeltaSyncTest {
@@ -62,4 +64,28 @@ class DeltaSyncTest {
         assertEquals(setOf("w:known", "p:a"), parts.keys().asSequence().toSet()) // reviewed is not cached: not claimed, so the hub sends it
         assertEquals(4L, DeltaSync.claim("E1", 4, cache).getLong("seq"))
     }
+
+    @Test fun aSeqOutsideTheArrivalsAnswersEventsInFull() {
+        for (seq in listOf(99L, -1L)) {
+            val a = select(since("E1", seq, JSONObject(ver as Map<*, *>)))
+            assertFalse(a.has("partial"), "seq $seq"); assertFalse(a.has("reviewed"), "seq $seq")
+            assertEquals(3, a.getJSONArray("events").length(), "seq $seq")
+        }
+    }
+
+    @Test fun absorbIsNullWithoutAnEpochOrWhenNothingIsNew() {
+        assertNull(DeltaSync.absorb(JSONObject("""{"parts":{"w:known":5}}"""), null, "h")) // no seq / epoch
+        val cache = JSONObject("""{"hub":"h","epoch":"E1","parts":{"w:known":5},"known":{}}""")
+        assertNull(DeltaSync.absorb(JSONObject("""{"partial":true,"seq":{"epoch":"E1","top":3},"parts":{"w:known":5}}"""), cache, "h")) // same epoch + parts
+        assertNotNull(DeltaSync.absorb(JSONObject("""{"seq":{"epoch":"E1","top":3},"parts":{"w:known":6}}"""), cache, "h")) // a version moved
+    }
+
+    @Test fun anAnswerWithoutPartialNeitherFillsNorKeepsReviewed() {
+        val cache = JSONObject("""{"hub":"h","epoch":"E1","parts":{"w:reviewed":8,"p:a":3},"progress":{"a":{"x":1}},"carded":{},"reviewed":["old"]}""")
+        val answer = JSONObject("""{"parts_partial":true,"progress":{},"seq":{"epoch":"E1","top":3},"parts":{"w:reviewed":9,"p:a":3}}""")
+        val kept = DeltaSync.absorb(answer, cache, "h")!!
+        assertFalse(answer.has("reviewed")) // not filled in from the cache
+        assertFalse(kept.has("reviewed")) // not kept either
+    }
 }
+
