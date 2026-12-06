@@ -122,6 +122,8 @@ class SrsStoreTest {
         assertEquals(1, rated)
         assertEquals(0, s.dueCount(5_000L, withMedia = true))
         assertEquals(1, s.dueCount(s.card(media.id)!!.due!!, withMedia = true))
+        assertEquals(1, s.dueCount(s.card(media.id)!!.due!!, reviewedOnly = true))
+        assertEquals(0, s.dueCount(0L, reviewedOnly = true))
         s.undo(media.id, now = 6_000L)
         assertEquals(2, rated)
         s.onRated = { error("callback failed") }

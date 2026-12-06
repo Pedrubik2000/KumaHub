@@ -67,8 +67,9 @@ class Srs(val db: SqlDb, private val device: String) {
      * How many live cards are due by [time] (never-rated ones too), counted in SQL. [withMedia]: only cards with the line's audio and
      * picture in their fields (kumapie's Review shows only those).
      */
-    fun dueCount(time: Long, withMedia: Boolean = false): Int = db.query(
+    fun dueCount(time: Long, withMedia: Boolean = false, reviewedOnly: Boolean = false): Int = db.query(
         "SELECT COUNT(*) FROM cards WHERE (' ' || tags || ' ') NOT LIKE '% $DELETED %' AND IFNULL(due, 0) <= CAST(? AS INTEGER)" +
+            (if (reviewedOnly) " AND due IS NOT NULL" else "") +
             if (withMedia) " AND fields LIKE '%[audio:%' AND fields LIKE '%<img%'" else "", arrayOf("$time")) { it.int(0) }.first()
 
     /**
