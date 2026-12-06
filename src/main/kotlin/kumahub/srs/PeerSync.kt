@@ -132,26 +132,10 @@ class PeerSync(
         data class Failed(val why: String) : PairState
     }
 
-    /** A `parts_partial` answer holds only the changed progress / carded parts: fill in the rest from [sent] (the cache we told the hub
-     *  we have), so everything below sees full parts; then keep this answer's full parts + versions for the next sync. */
+    /** Fills a partial answer in from [sent] (the cache we told the hub we have; [DeltaSync.absorb]), so everything below sees full
+     *  parts; then keeps this answer's full parts + versions for the next sync. */
     private fun fullParts(answer: JSONObject, sent: JSONObject?, file: java.io.File) {
-        if (answer.optBoolean("parts_partial") && sent != null) for (name in listOf("progress", "carded")) {
-            val full = JSONObject(); val old = sent.optJSONObject(name) ?: JSONObject(); val new = answer.optJSONObject(name) ?: JSONObject()
-            for (k in old.keys()) full.put(k, old.get(k))
-            for (k in new.keys()) full.put(k, new.get(k))
-            answer.put(name, full)
-        }
-        // whole parts the hub left out (unchanged): the cached ones
-        // (reviewed belongs to partial events only: a full-events answer carries no reviewed, and its version must not adopt an old one)
-        fun mine(w: String) = w != "reviewed" || answer.optBoolean("partial")
-        if (answer.optBoolean("parts_partial") && sent != null) for (w in kumahub.srs.hub.HubStore.WHOLE) if (mine(w) && !answer.has(w) && sent.has(w)) answer.put(w, sent.get(w))
-        val epoch = answer.optJSONObject("seq")?.optString("epoch") ?: return
-        // nothing new, unless a whole part the cache lacks came (a full answer before left `reviewed` out: keep it now, or it comes every time)
-        val lacked = kumahub.srs.hub.HubStore.WHOLE.any { w -> mine(w) && answer.has(w) && sent?.has(w) != true }
-        if (sent != null && !lacked && epoch == sent.optString("epoch") && answer.optJSONObject("parts")?.toString() == sent.optJSONObject("parts")?.toString()) return
-        val o = JSONObject().put("hub", hub()).put("epoch", epoch).put("parts", answer.optJSONObject("parts") ?: JSONObject())
-            .put("progress", answer.optJSONObject("progress") ?: JSONObject()).put("carded", answer.optJSONObject("carded") ?: JSONObject())
-            .apply { for (w in kumahub.srs.hub.HubStore.WHOLE) if (mine(w)) answer.opt(w)?.let { put(w, it) } }
+        val o = DeltaSync.absorb(answer, sent, hub()) ?: return
         runCatching {
             file.absoluteFile.parentFile?.mkdirs()
             val tmp = java.io.File(file.absoluteFile.parentFile, file.name + ".tmp")
@@ -301,11 +285,8 @@ class PeerSync(
             val sent = cache?.takeIf { it.optString("epoch") == epoch }
             val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
                 .apply {
-                    if (epoch != null) put("since", JSONObject().put("epoch", epoch).apply {
-                        since?.let { put("seq", it.optLong("seq")) }
-                        // claim a whole part's version only when the cache holds that part (an older cache may not)
-                        sent?.optJSONObject("parts")?.let { p -> put("parts", JSONObject().also { o -> for (k in p.keys()) if (!k.startsWith("w:") || sent.has(k.removePrefix("w:"))) o.put(k, p.get(k)) }) }
-                    })
+                    // the cache's part versions go as since (DeltaSync.claim)
+                    if (epoch != null) put("since", DeltaSync.claim(epoch, since?.optLong("seq"), sent))
                 }
                 .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
                 .put("events", upload).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }

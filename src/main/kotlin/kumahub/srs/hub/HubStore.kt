@@ -1,5 +1,6 @@
 package kumahub.srs.hub
 
+import kumahub.srs.DeltaSync
 import kumahub.srs.SyncProtocol
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,8 +31,6 @@ class HubStore(
 ) {
     companion object {
         const val FORMAT = "kumapie-device-1"
-        /** Answer parts sent whole, versioned as "w:<name>" (left out when the client already holds the current one). */
-        val WHOLE = listOf("known", "personal", "streams", "reviewed")
         private const val LAST = "alone_last_"
         private const val SAVED = "alone_saved"
         private const val SEEN = "alone_seen"
@@ -77,8 +76,8 @@ class HubStore(
             o.optString("epoch").ifEmpty { null }?.let { epoch = it }
             o.optJSONObject("partVer")?.let { v -> for (k in v.keys()) partVer[k] = v.getLong(k) }
             verTop = partVer.values.maxOrNull() ?: 0L
-            for (k in progress.keys()) if ("p:$k" !in partVer) partVer["p:$k"] = ++verTop
-            for (k in carded.keys()) if ("c:$k" !in partVer) partVer["c:$k"] = ++verTop
+            for (k in progress.keys()) if ("${DeltaSync.PROGRESS}:$k" !in partVer) partVer["${DeltaSync.PROGRESS}:$k"] = ++verTop
+            for (k in carded.keys()) if ("${DeltaSync.CARDED}:$k" !in partVer) partVer["${DeltaSync.CARDED}:$k"] = ++verTop
             val known = HashSet<Long>()
             o.optJSONArray("arrival")?.let { a -> for (i in 0 until a.length()) a.getLong(i).takeIf { it in events && known.add(it) }?.let { arrival += it } }
             events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } } // a store from before arrival: by id order
@@ -90,7 +89,7 @@ class HubStore(
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
             log("hub: ${file.name} unreadable ($e); ${if (moved) "kept as ${bad.name}" else "COULD NOT be moved aside"}, starting empty")
         }
-        for (w in WHOLE) if ("w:$w" !in partVer) partVer["w:$w"] = ++verTop // also for a new or reset store
+        for (w in DeltaSync.WHOLE) if (DeltaSync.wholeTag(w) !in partVer) partVer[DeltaSync.wholeTag(w)] = ++verTop // also for a new or reset store
     }
 
     /** The device's standing secret (null = not paired). */
@@ -180,16 +179,16 @@ class HubStore(
             !same(newStreams, streams) || !same(newFsrs, fsrs) || newPersonal.any { (k, v) -> personal[k] !== v } ||
             devicesChanged(devices, newDevices)
 
-        for (k in newProgress.keys()) if (newProgress.get(k) !== progress.opt(k)) partVer["p:$k"] = ++verTop
-        for (k in cardedNew) partVer["c:$k"] = ++verTop
-        if (!same(newKnown, known)) partVer["w:known"] = ++verTop
-        if (!same(newStreams, streams)) partVer["w:streams"] = ++verTop
-        if (newPersonal.size != personal.size || newPersonal.any { (k, v) -> personal[k] !== v }) partVer["w:personal"] = ++verTop
+        for (k in newProgress.keys()) if (newProgress.get(k) !== progress.opt(k)) partVer["${DeltaSync.PROGRESS}:$k"] = ++verTop
+        for (k in cardedNew) partVer["${DeltaSync.CARDED}:$k"] = ++verTop
+        if (!same(newKnown, known)) partVer[DeltaSync.wholeTag("known")] = ++verTop
+        if (!same(newStreams, streams)) partVer[DeltaSync.wholeTag("streams")] = ++verTop
+        if (newPersonal.size != personal.size || newPersonal.any { (k, v) -> personal[k] !== v }) partVer[DeltaSync.wholeTag("personal")] = ++verTop
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) { arrival += e.getLong("id"); reviewedCache = null }
         // a new version only when the set of reviewed keys changed: a rating of a card already reviewed leaves it (and clients keep theirs)
-        if (added > 0) reviewedNow().let { now -> if (now.toString() != reviewedLast?.toString()) { partVer["w:reviewed"] = ++verTop; reviewedLast = now }; reviewedCache = now }
+        if (added > 0) reviewedNow().let { now -> if (now.toString() != reviewedLast?.toString()) { partVer[DeltaSync.wholeTag(DeltaSync.REVIEWED)] = ++verTop; reviewedLast = now }; reviewedCache = now }
         // a store that couldn't be written may come back shorter: a new epoch, so no client trusts a seq from this one
         if (changed) try { save() } catch (e: Exception) { epoch = newEpoch(); throw e }
         return answer(added, since)
@@ -202,20 +201,11 @@ class HubStore(
      */
     private fun answer(added: Int, since: JSONObject?) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
         .apply {
-            // progress + carded: with since.parts of this epoch, only the parts newer than the client's copy (parts_partial);
-            // known / personal / streams / reviewed (WHOLE) the same way, left out whole when the client holds the current one
-            val have = since?.takeIf { it.optString("epoch") == epoch }?.optJSONObject("parts")
-            fun whole(name: String, value: () -> Any) { if (have == null || (partVer["w:$name"] ?: Long.MAX_VALUE) > have.optLong("w:$name", -1)) put(name, value()) }
-            whole("known") { known }; whole("personal") { JSONArray(personal.values.toList()) }; whole("streams") { streams }
-            fun newer(tag: String, all: JSONObject) = if (have == null) all else JSONObject().also { o ->
-                for (k in all.keys()) if ((partVer["$tag:$k"] ?: Long.MAX_VALUE) > have.optLong("$tag:$k", -1)) o.put(k, all.get(k))
-            }
-            put("progress", newer("p", progress)); put("carded", newer("c", carded))
-            if (have != null) put("parts_partial", true)
-            put("parts", JSONObject(partVer as Map<*, *>))
-            val from = since?.takeIf { it.optString("epoch") == epoch }?.optLong("seq", -1)?.takeIf { it in 0..arrival.size.toLong() }
-            if (from == null) put("events", JSONArray(events.values.toList()))
-            else { put("events", JSONArray(arrival.subList(from.toInt(), arrival.size).map { events.getValue(it) })).put("partial", true); whole("reviewed") { reviewed() } }
+            // which parts and events go (DeltaSync.select): only what the client's since lacks
+            DeltaSync.select(this, since, epoch, partVer, arrival.size,
+                part = { when (it) { "known" -> known; "personal" -> JSONArray(personal.values.toList()); "streams" -> streams; else -> reviewed() } },
+                keyed = { if (it == "progress") progress else carded },
+                events = { from -> JSONArray(if (from == null) events.values.toList() else arrival.subList(from, arrival.size).map { events.getValue(it) }) })
             put("seq", JSONObject().put("epoch", epoch).put("top", arrival.size))
         }
         .apply { if (fsrs.length() > 0) put("fsrs", fsrs); if (devices.length() > 0) put("devices", devices); app?.let { put("app", it) } }
