@@ -271,26 +271,24 @@ class Srs(val db: SqlDb, private val device: String) {
     fun isKnownSpelling(word: String): Boolean = known(word, word)
 
     /** Every known entry: kumapie's list, the Jiten layer and the marks, minus the words marked unknown here. */
-    fun knownKeys(): Set<String> = db.query(KNOWN) { it.string(0) }.toSet()
+    fun knownKeys(): Set<String> = db.query(KnownRule.ALL) { it.string(0) }.toSet()
 
     /** Is this word (and reading) known by any layer ([knownKeys])? */
     fun isKnown(word: String, reading: String): Boolean = known(word, WordKey.japaneseKey(word, reading))
 
     private fun known(a: String, b: String): Boolean = known(a) || (b != a && known(b))
 
-    /** One key by four EXISTS (the hot path, once per word): on a layer and not marked unknown here. */
-    private fun known(e: String): Boolean = db.query(
-        "SELECT (EXISTS(SELECT 1 FROM known_words WHERE entry = ?) OR EXISTS(SELECT 1 FROM marked_words WHERE word = ?) OR EXISTS(SELECT 1 FROM jiten_words WHERE entry = ?) OR EXISTS(SELECT 1 FROM anki_words WHERE entry = ?)) " +
-            "AND NOT EXISTS(SELECT 1 FROM my_marks WHERE word = ? AND known = 0)", arrayOf(e, e, e, e, e)) { it.int(0) }.first() == 1
+    /** One key (the hot path, once per word): on a layer and not marked unknown here ([KnownRule.ONE]). */
+    private fun known(e: String): Boolean = db.query(KnownRule.ONE, Array(KnownRule.ARGS) { e }) { it.int(0) }.first() == 1
 
     /** The kuma3 / AnkiDroid layer ([AnkiKnown]): the words read on this device, never sent in the sync. Replaces it whole; [time] = ms of the read. */
     fun replaceAnki(words: Set<String>, time: Long) = db.tx {
-        replaceTable("anki_words", words)
+        replaceTable(KnownRule.ANKI_WORDS, words)
         insert("meta", mapOf("key" to ANKI_TIME, "value" to "$time"), "OR REPLACE")
     }
 
     /** Words in the kuma3 / AnkiDroid layer: one COUNT (the cheap line for a status row; [knownLayers] reads every table). */
-    fun ankiCount(): Int = count("anki_words")
+    fun ankiCount(): Int = count(KnownRule.ANKI_WORDS)
 
     /** When the kuma3 / AnkiDroid layer was last read (ms), 0 = never. */
     fun ankiTime(): Long = meta(ANKI_TIME)?.toLongOrNull() ?: 0
@@ -300,7 +298,7 @@ class Srs(val db: SqlDb, private val device: String) {
         val choice = (meta("jiten_choice") ?: "").split('|', limit = 2)
         return JitenState(
             meta("jiten_time")?.toLongOrNull() ?: 0, choice[0].toIntOrNull() ?: 0,
-            choice.getOrElse(1) { "" }.split(',').filter { it.isNotBlank() }, count("jiten_words"),
+            choice.getOrElse(1) { "" }.split(',').filter { it.isNotBlank() }, count(KnownRule.JITEN_WORDS),
         )
     }
 
@@ -311,9 +309,9 @@ class Srs(val db: SqlDb, private val device: String) {
      * hub's newest list on the next answer. An empty delta sends nothing. Mined = a card here or a reviewed key from any device.
      */
     fun replaceJiten(imp: KnownImport, top: Int, sets: List<String>) = db.tx {
-        val old = column("jiten_words", "entry")
+        val old = column(KnownRule.JITEN_WORDS, "entry")
         val cand = ((column("jiten_added", "entry") + column("jiten_pending", "entry")) intersect old) - imp.words - mined()
-        if (cand.isNotEmpty()) replaceTable("known_words", column("known_words", "entry") - cand)
+        if (cand.isNotEmpty()) replaceTable(KnownRule.KNOWN_WORDS, column(KnownRule.KNOWN_WORDS, "entry") - cand)
         replaceTable("delta_add", imp.words)
         replaceTable("delta_remove", (column("delta_remove", "entry") - imp.words) + cand)
         db.exec("DELETE FROM jiten_words")
@@ -328,7 +326,7 @@ class Srs(val db: SqlDb, private val device: String) {
     /** Spellings with a card here or a reviewed key (`spelling<TAB>reading`, kumapie's events replayed) in the known list: never taken out by a Jiten slide down. */
     private fun mined(): Set<String> =
         cards().mapNotNull { PeerSync.keyOf(it)?.removePrefix("ja|")?.substringBefore('\t') }.toSet() +
-            column("known_words", "entry").filter { '\t' in it }.map { it.substringBefore('\t') } +
+            column(KnownRule.KNOWN_WORDS, "entry").filter { '\t' in it }.map { it.substringBefore('\t') } +
             cardedWords().map { it.substringBefore('\t') }
 
     /**
@@ -359,7 +357,7 @@ class Srs(val db: SqlDb, private val device: String) {
     private fun cardedWords(): Set<String> = carded().flatMapTo(HashSet()) { (k, f) -> listOf(k) + f }
 
     /** kumapie's list as last taken (`spelling` and `spelling<TAB>reading` entries; reviewed cards of any device are in it). */
-    fun listedWords(): Set<String> = column("known_words", "entry")
+    fun listedWords(): Set<String> = column(KnownRule.KNOWN_WORDS, "entry")
 
     private fun column(table: String, col: String): Set<String> = db.query("SELECT $col FROM $table") { it.string(0) }.toSet()
 
@@ -370,7 +368,7 @@ class Srs(val db: SqlDb, private val device: String) {
     }
 
     /** The list kumapie shares as `known.ja.words` (as last taken, or as the last delta left it). */
-    fun sharedWords(): Set<String> = column("shared_words", "entry")
+    fun sharedWords(): Set<String> = column(KnownRule.SHARED_WORDS, "entry")
 
     /** When the shared (hub) known list last changed here: it moves on takeShared, a Jiten delta applied, or forgetShared. */
     fun sharedTime(): String? = meta(SHARED_TIME)
@@ -402,11 +400,11 @@ class Srs(val db: SqlDb, private val device: String) {
         val pending = meta(SHARED_PENDING) == "1"
         if (time < mine && pending) return@tx
         if (time > mine) {
-            replaceTable("shared_words", words)
+            replaceTable(KnownRule.SHARED_WORDS, words)
             insert("meta", mapOf("key" to SHARED_TIME, "value" to "$time"), "OR REPLACE")
         }
         if (time >= mine) db.exec("DELETE FROM meta WHERE key = ?", arrayOf(SHARED_PENDING))
-        if (pending && time == mine) replaceTable("jiten_added", (column("jiten_added", "entry") + column("jiten_pending", "entry")) intersect column("jiten_words", "entry"))
+        if (pending && time == mine) replaceTable("jiten_added", (column("jiten_added", "entry") + column("jiten_pending", "entry")) intersect column(KnownRule.JITEN_WORDS, "entry"))
         if (pending) db.exec("DELETE FROM jiten_pending")
         val add = column("delta_add", "entry"); val remove = column("delta_remove", "entry")
         if (add.isEmpty() && remove.isEmpty()) return@tx
@@ -414,19 +412,14 @@ class Srs(val db: SqlDb, private val device: String) {
         val result = (hub + add) - (remove - mined())
         if (result == hub) { db.exec("DELETE FROM delta_add"); db.exec("DELETE FROM delta_remove"); return@tx }
         replaceTable("jiten_pending", add - hub)
-        replaceTable("shared_words", result)
+        replaceTable(KnownRule.SHARED_WORDS, result)
         insert("meta", mapOf("key" to SHARED_TIME, "value" to "${maxOf(System.currentTimeMillis(), (meta(SHARED_TIME)?.toLongOrNull() ?: 0) + 1)}"), "OR REPLACE")
         insert("meta", mapOf("key" to SHARED_PENDING, "value" to "1"), "OR REPLACE")
     }
 
     /** What each layer holds on this device, each word once: kumapie's, then Jiten's not in it, then marks in neither; [KnownLayers.total] = their sum (words, not keys: a reviewed card's two keys count once, so it is below [knownKeys] when there is one). */
     fun knownLayers(): KnownLayers {
-        fun bare(e: String) = e.substringBefore('\t') // a reviewed card is in the list twice (spelling<TAB>reading and spelling): one word
-        val unknown = db.query("SELECT word FROM my_marks WHERE known = 0") { it.string(0) }.toSet()
-        val k = column("known_words", "entry").mapTo(HashSet()) { bare(it) } - unknown
-        val j = column("jiten_words", "entry").mapTo(HashSet()) { bare(it) } - unknown - k
-        val m = column("marked_words", "word").mapTo(HashSet()) { bare(it) } - unknown - k - j
-        val a = column("anki_words", "entry").mapTo(HashSet()) { bare(it) } - unknown - k - j - m
+        val (k, j, m, a) = KnownRule.layers(db.query(KnownRule.UNKNOWN) { it.string(0) }.toSet(), ::column)
         return KnownLayers(k.size, j.size, m.size, k.size + j.size + m.size + a.size, a.size)
     }
 
@@ -472,9 +465,6 @@ class Srs(val db: SqlDb, private val device: String) {
         private const val SHARED_TAKEN = "jiten_shared_taken"
         private const val SHARED_PENDING = "jiten_shared_pending"
         private const val ANKI_TIME = "anki_time"
-        private const val UNKNOWN = "SELECT word FROM my_marks WHERE known = 0"
-        private const val UNION = "SELECT entry FROM known_words UNION SELECT word FROM marked_words UNION SELECT entry FROM jiten_words UNION SELECT entry FROM anki_words"
-        private const val KNOWN = "SELECT entry FROM ($UNION) WHERE entry NOT IN ($UNKNOWN)" // minus words marked unknown here
 
         /** kumahon is Japanese only; the `lang` column and the sync JSON keep the code so rows stay compatible with kumapie. */
         const val LANG = "ja"
