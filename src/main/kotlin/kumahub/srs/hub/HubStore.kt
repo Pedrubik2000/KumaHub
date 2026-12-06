@@ -122,11 +122,14 @@ class HubStore(
         val from = req.getString("device")
         require(req.optString("person", person) == person) { "This file is ${req.optString("person")}'s and this hub is $person's: not merged." }
 
+        // Each part below is merged into a copy and says itself what changed: the version tags to bump (empty = unchanged; they are bumped in one loop further down).
+        val progressTags = LinkedHashSet<String>(); val cardedTags = LinkedHashSet<String>(); val knownTags = LinkedHashSet<String>()
+        val streamsTags = LinkedHashSet<String>(); val personalTags = LinkedHashSet<String>()
         val newProgress = copy(progress)
         req.optJSONObject("progress")?.let { t ->
             for (k in t.keys()) {
                 val p = t.getJSONObject(k)
-                if (newProgress.optJSONObject(k)?.let { newer(p, it) } != false) newProgress.put(k, p)
+                if (newProgress.optJSONObject(k)?.let { newer(p, it) } != false) { newProgress.put(k, p); progressTags += "${DeltaSync.PROGRESS}:$k" }
             }
         }
         val newKnown = copy(known)
@@ -135,13 +138,18 @@ class HubStore(
                 val k = t.getJSONObject(l)
                 if (k.getLong("time") > (newKnown.optJSONObject(l)?.optLong("time") ?: 0L)) {
                     newKnown.put(l, JSONObject().put("time", k.getLong("time")).put("words", k.optJSONArray("words") ?: JSONArray()))
+                    knownTags += DeltaSync.wholeTag("known")
                 }
             }
         }
         val newCarded = copy(carded)
         req.optJSONObject("carded")?.let { t ->
             // kumapie's WordSync.carded: optLong (a missing made is 0, not a refused file). The hub's own name is NOT skipped (unlike kumapie: this hub keeps no local copy of its device's data).
-            for (d in t.keys()) { val c = t.getJSONObject(d); if (c.optLong("made") > (newCarded.optJSONObject(d)?.optLong("made", -1) ?: -1L)) newCarded.put(d, c) }
+            // every payload stamps its carded entry with made = now: only a change of the other keys is a change (a new version, a file write)
+            for (d in t.keys()) {
+                val c = t.getJSONObject(d); val old = newCarded.optJSONObject(d)
+                if (c.optLong("made") > (old?.optLong("made", -1) ?: -1L)) { newCarded.put(d, c); if (bare(c) != bare(old)) cardedTags += "${DeltaSync.CARDED}:$d" }
+            }
         }
         val newPersonal = LinkedHashMap(personal)
         req.optJSONArray("personal")?.let { a ->
@@ -150,10 +158,10 @@ class HubStore(
                 val key = e.getString("lang") to e.getString("text")
                 val old = newPersonal[key]
                 // same time and same content = not a change (every kumapie payload re-sends its whole list)
-                if (e.optLong("time") >= (old?.optLong("time") ?: Long.MIN_VALUE) && e.toString() != old?.toString()) newPersonal[key] = e
+                if (e.optLong("time") >= (old?.optLong("time") ?: Long.MIN_VALUE) && e.toString() != old?.toString()) { newPersonal[key] = e; personalTags += DeltaSync.wholeTag("personal") }
             }
         }
-        val newStreams = streams(streams, req.optJSONObject("streams") ?: JSONObject())
+        val newStreams = streams(streams, req.optJSONObject("streams") ?: JSONObject()).also { if (it.second) streamsTags += DeltaSync.wholeTag("streams") }.first
         val newEvents = ArrayList<JSONObject>() // only the ones this hub doesn't have: an event never changes once made
         req.optJSONArray("events")?.let { a ->
             for (i in 0 until a.length()) {
@@ -165,25 +173,17 @@ class HubStore(
             }
         }
         // FSRS parameters per language: the LAST a peer sent, not the newest (kumapie's fsrs has no time; a kumapie device carries the PC-fitted ones).
-        val newFsrs = copy(fsrs)
-        req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.takeIf { it.toString() != newFsrs.optJSONObject(l)?.toString() }?.let { newFsrs.put(l, it) } }
-        val newDevices = copy(devices)
-        if (listOf("model", "media", "app", "caps", "label").any(req::has)) // per device: what it is and what it understands (protocol 1, 5)
-            newDevices.put(from, JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("app", req.opt("app")).put("caps", req.opt("caps")).put("label", req.opt("label")).put("made", req.optLong("made")))
+        val newFsrs = copy(fsrs); var fsrsChanged = false
+        req.optJSONObject("fsrs")?.let { t -> for (l in t.keys()) t.optJSONObject(l)?.takeIf { it.has("params") || it.has("retention") }?.takeIf { it.toString() != newFsrs.optJSONObject(l)?.toString() }?.let { newFsrs.put(l, it); fsrsChanged = true } }
+        val newDevices = copy(devices); var devicesChanged = false
+        if (listOf("model", "media", "app", "caps", "label").any(req::has)) { // per device: what it is and what it understands (protocol 1, 5)
+            val d = JSONObject().put("model", req.opt("model")).put("media", req.opt("media")).put("app", req.opt("app")).put("caps", req.opt("caps")).put("label", req.opt("label")).put("made", req.optLong("made"))
+            devicesChanged = bare(d) != bare(devices.optJSONObject(from)) // a device's `made` alone is not a reason to write the file
+            newDevices.put(from, d)
+        }
         val added = newEvents.distinctBy { it.getLong("id") }.size
-        // Unchanged parts keep the very same objects (copy() is shallow, every rule only put()s a new value), so "changed" is a
-        // reference check, not a serialisation. A device's `made` alone is not a reason to write the file.
-        // every payload stamps its carded entry with made = now: only a change of the keys is a change (a new version, a file write)
-        val cardedNew = newCarded.keys().asSequence().filter { newCarded.get(it) !== carded.opt(it) && bare(newCarded.optJSONObject(it)) != bare(carded.optJSONObject(it)) }.toList()
-        val changed = added > 0 || !same(newProgress, progress) || !same(newKnown, known) || cardedNew.isNotEmpty() ||
-            !same(newStreams, streams) || !same(newFsrs, fsrs) || newPersonal.any { (k, v) -> personal[k] !== v } ||
-            devicesChanged(devices, newDevices)
-
-        for (k in newProgress.keys()) if (newProgress.get(k) !== progress.opt(k)) partVer["${DeltaSync.PROGRESS}:$k"] = ++verTop
-        for (k in cardedNew) partVer["${DeltaSync.CARDED}:$k"] = ++verTop
-        if (!same(newKnown, known)) partVer[DeltaSync.wholeTag("known")] = ++verTop
-        if (!same(newStreams, streams)) partVer[DeltaSync.wholeTag("streams")] = ++verTop
-        if (newPersonal.size != personal.size || newPersonal.any { (k, v) -> personal[k] !== v }) partVer[DeltaSync.wholeTag("personal")] = ++verTop
+        val changed = added > 0 || fsrsChanged || devicesChanged || listOf(progressTags, cardedTags, knownTags, streamsTags, personalTags).any { it.isNotEmpty() }
+        for (t in progressTags + cardedTags + knownTags + streamsTags + personalTags) partVer[t] = ++verTop
         progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) { arrival += e.getLong("id"); reviewedCache = null }
@@ -225,11 +225,12 @@ class HubStore(
 
     // ---- kumapie's rules, ported (DeviceFile.kt streams / unmark / newer / age, SeenMarks) ----
 
-    private fun streams(mine: JSONObject, theirs: JSONObject): JSONObject {
-        val out = copy(mine)
+    private fun streams(mine: JSONObject, theirs: JSONObject): Pair<JSONObject, Boolean> {
+        val out = copy(mine); var dirty = false
+        fun put(k: String, v: Any) { out.put(k, v); dirty = true }
         fun at(v: Any?) = (v as? String)?.let { runCatching { JSONObject(it).optLong("at") }.getOrNull() } ?: -1L
         val newer = theirs.keys().asSequence().filter { it.startsWith(LAST) && at(theirs.get(it)) > at(mine.opt(it)) }.toList()
-        newer.forEach { out.put(it, theirs.getString(it)) }
+        newer.forEach { put(it, theirs.getString(it)) }
         val titles = newer.map { it.removePrefix(LAST) }.toSet()
         for (k in theirs.keys()) {
             val v = theirs.get(k)
@@ -239,36 +240,37 @@ class HubStore(
                     val had = objects(JSONArray((mine.opt(k) as? String) ?: "[]"))
                     val ids = had.map { it.optString("id") }.toSet()
                     val add = objects(JSONArray(v.toString())).filter { it.optString("id") !in ids }
-                    if (add.isNotEmpty()) out.put(k, JSONArray(had + add).toString())
+                    if (add.isNotEmpty()) put(k, JSONArray(had + add).toString())
                 }
                 k == SEEN -> {
                     val had = strings(mine.opt(k) as? JSONArray).toSet()
                     val all = had + strings(v as? JSONArray)
-                    if (all != had) out.put(k, JSONArray(all.toList()))
+                    if (all != had) put(k, JSONArray(all.toList()))
                 }
                 else -> {
                     val place = k.startsWith("alone_pos_") || k.startsWith("alone_len_")
-                    if (!mine.has(k) || (place && titleOf(k.drop(10)) in titles && mine.get(k).toString() != v.toString())) out.put(k, v)
+                    if (!mine.has(k) || (place && titleOf(k.drop(10)) in titles && mine.get(k).toString() != v.toString())) put(k, v)
                 }
             }
         }
-        unmark(mine, theirs, out)
-        return out
+        return out to (unmark(mine, theirs, out) || dirty)
     }
 
     /** kumapie's `unmark`: "not watched" travels too. The newer mark per episode wins and is applied to the merged [SEEN] set. */
-    private fun unmark(mine: JSONObject, theirs: JSONObject, out: JSONObject) {
+    private fun unmark(mine: JSONObject, theirs: JSONObject, out: JSONObject): Boolean {
+        var dirty = false
         val had = marks(mine.optString(MARKS))
         val all = HashMap(had)
         for ((id, b) in marks(theirs.optString(MARKS))) {
             val a = all[id]
             if (a == null || b.second > a.second || (b.second == a.second && !b.first && a.first)) all[id] = b
         }
-        if (all.isEmpty()) return
-        if (all != had) out.put(MARKS, JSONObject().apply { all.toSortedMap().forEach { (id, m) -> put(id, JSONArray().put(if (m.first) 1 else 0).put(m.second)) } }.toString())
+        if (all.isEmpty()) return false
+        if (all != had) { dirty = true; out.put(MARKS, JSONObject().apply { all.toSortedMap().forEach { (id, m) -> put(id, JSONArray().put(if (m.first) 1 else 0).put(m.second)) } }.toString()) }
         val seen = strings(out.opt(SEEN) as? JSONArray).toSet()
         val now = seen + all.filterValues { it.first }.keys - all.filterValues { !it.first }.keys
-        if (now != seen) out.put(SEEN, JSONArray(now.toList()))
+        if (now != seen) { out.put(SEEN, JSONArray(now.toList())); dirty = true }
+        return dirty
     }
 
     private fun newEpoch() = java.util.UUID.randomUUID().toString()
@@ -291,13 +293,7 @@ class HubStore(
     /** A shallow copy: the values are shared, so the rules must only put() into it, never change a value in place. */
     private fun copy(o: JSONObject) = JSONObject().also { n -> for (k in o.keys()) n.put(k, o.get(k)) }
 
-    private fun same(a: JSONObject, b: JSONObject) = a.length() == b.length() && a.keys().asSequence().all { a.get(it) === b.opt(it) }
-
     private fun bare(o: JSONObject?) = o?.let { JSONObject(it.toString()).apply { remove("made") }.toString() }
-
-    private fun devicesChanged(old: JSONObject, new: JSONObject): Boolean {
-        return old.length() != new.length() || new.keys().asSequence().any { new.get(it) !== old.opt(it) && bare(new.optJSONObject(it)) != bare(old.optJSONObject(it)) }
-    }
 
     /** SeenMarks.read: {episode: [1|0, at]}; unreadable = none. */
     private fun marks(text: String): Map<String, Pair<Boolean, Long>> = runCatching {
