@@ -172,11 +172,11 @@ class YomitanCharacterZipTest {
     @Test fun theSameCharacterInTwoMediaIsOneEntryWithTwoRows() {
         val out = build(DictSettings(honorifics = false), souma("side") to "Manga A", souma("primary") to "Anime B")
         val e = out.entry("幸平創真").single()
-        assertEquals(75, e.getInt(4)); assertEquals("name primary", e.getString(2)) // the best role
+        assertEquals(75, e.getInt(4)); assertEquals("name primary", e.getString(2))
         val content = e.getJSONArray(5).getJSONObject(0).getJSONArray("content")
         val rows = (0 until content.length()).map { content.getJSONObject(it) }.filter { it.optJSONObject("data")?.optString("id") == "role-container" }
         assertEquals(2, rows.size)
-        assertEquals("Main Character", rows[0].getJSONArray("content").getJSONObject(0).getString("content")) // best role first
+        assertEquals("Main Character", rows[0].getJSONArray("content").getJSONObject(0).getString("content"))
         assertEquals(" From: Anime B", rows[0].getJSONArray("content").getJSONObject(1).getString("content"))
         assertEquals(" From: Manga A", rows[1].getJSONArray("content").getJSONObject(1).getString("content"))
         assertEquals(1, out.files.keys.count { it.startsWith("img/") })
@@ -184,7 +184,6 @@ class YomitanCharacterZipTest {
 
     @Test fun sameNameWithAnotherIdIsMergedByName() {
         val out = build(DictSettings(honorifics = false), souma(id = "1") to "A", souma(id = "2").copy(nameOriginal = "幸平創真", imageBytes = null) to "B")
-        // as Bee's code does (its doc comment says otherwise): one name, one entry
         assertEquals(1, out.entry("幸平創真").size)
     }
 
@@ -195,7 +194,7 @@ class YomitanCharacterZipTest {
         assertFalse(zip.hasEntries)
         assertEquals(mapOf("Title X" to 2), zip.skippedNoJapaneseSummary)
         val out = write(zip)
-        assertEquals(listOf("index.json", "tag_bank_1.json"), out.files.keys.toList()) // an empty dictionary is still a valid zip
+        assertEquals(listOf("index.json", "tag_bank_1.json"), out.files.keys.toList())
     }
 
     @Test fun singleWordNameHasNoFamilyGivenSplit() {
@@ -213,7 +212,7 @@ class YomitanCharacterZipTest {
 
         val bare = build(DictSettings(showTag = false, showDescription = false, showTraits = false, showSeiyuu = false, honorifics = false), c to "T")
         val e = bare.entry("幸平創真").single()
-        assertEquals("name", e.getString(2)) // no role tag
+        assertEquals("name", e.getString(2))
         val ids = e.getJSONArray(5).toString()
         assertFalse("role-container" in ids || "Description" in ids || "Character Information" in ids || "Voiced by" in ids)
         assertFalse("さん" in bare.terms.map { it.getString(0) }.joinToString(""))
@@ -222,18 +221,18 @@ class YomitanCharacterZipTest {
 
         val noSpoilers = build(DictSettings(showSpoilers = false, honorifics = false), c to "T")
         assertTrue(noSpoilers.entry("秘密の名前").isEmpty())
-        assertFalse("He wins" in noSpoilers.json("term_bank_1.json")) // ~!..!~ stripped from the description
+        assertFalse("He wins" in noSpoilers.json("term_bank_1.json"))
         assertTrue("He wins" in build(DictSettings(honorifics = false, showSpoilers = true), c to "T").json("term_bank_1.json"))
     }
 
     @Test fun noSpoilersByDefault() {
         assertFalse(DictSettings().showSpoilers)
-        val out = build(DictSettings(honorifics = false), souma() to "T") // spoiler alias 秘密の名前, "~!He wins!~" in the description
+        val out = build(DictSettings(honorifics = false), souma() to "T")
         assertTrue(out.entry("秘密の名前").isEmpty())
         val all = out.banks.joinToString("") { out.json(it) }
         assertFalse("He wins" in all || "秘密の名前" in all || "~!" in all)
-        assertTrue("A cook." in all) // the rest of the description stays
-        assertTrue(out.entry("碧井海").isNotEmpty()) // plain aliases stay
+        assertTrue("A cook." in all)
+        assertTrue(out.entry("碧井海").isNotEmpty())
     }
 
     @Test fun seiyuuPortraitGetsItsOwnFile() {
@@ -248,8 +247,7 @@ class YomitanCharacterZipTest {
         assertTrue(out.entry("玉葉").isNotEmpty() && out.entry("玉葉さん").isNotEmpty() && out.entry("玉葉様").isNotEmpty())
         val last = out.banks.last()
         assertTrue(JSONArray(out.json(last)).let { a -> (0 until a.length()).any { a.getJSONArray(it).getString(0) == "玉葉" } }, "in the last bank")
-        assertEquals(out.entry("玉葉妃").single().getString(1), out.entry("玉葉").single().getString(1)) // the same entry otherwise
-        // a dictionary that already has 玉葉 gets no second one
+        assertEquals(out.entry("玉葉妃").single().getString(1), out.entry("玉葉").single().getString(1))
         val both = build(DictSettings(honorifics = false), consort to "T", Character(id = "8", name = "Gyokuyou", nameOriginal = "玉葉", role = "side") to "T")
         assertEquals(1, both.entry("玉葉").size)
     }
@@ -267,7 +265,7 @@ class YomitanCharacterZipTest {
             val f = java.io.File(dir, "bee_reading_x.zip")
             val z = YomitanCharacterZip(DictSettings(honorifics = false)).also { it.addCharacter(souma(), "T") }
             f.writeText("old")
-            z.writeFile(f) // replaces the old file
+            z.writeFile(f)
             assertTrue(f.length() > 3)
             assertEquals(listOf("bee_reading_x.zip"), dir.list()!!.toList())
             assertNull(dir.listFiles { x -> x.name.endsWith(".tmp") }!!.firstOrNull())
