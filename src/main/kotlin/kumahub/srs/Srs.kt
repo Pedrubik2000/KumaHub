@@ -189,15 +189,9 @@ class Srs(val db: SqlDb, private val device: String) {
         replayAll()
     }
 
-    fun replaceKnown(entries: Set<String>) = db.tx {
-        db.exec("DELETE FROM known_words")
-        for (e in entries) db.exec("INSERT OR IGNORE INTO known_words (entry) VALUES (?)", arrayOf(e))
-    }
+    fun replaceKnown(entries: Set<String>) = db.tx { replaceTable(KnownRule.KNOWN_WORDS, entries) }
 
-    fun replaceMarked(words: Set<String>) = db.tx {
-        db.exec("DELETE FROM marked_words")
-        for (w in words) db.exec("INSERT OR IGNORE INTO marked_words (word) VALUES (?)", arrayOf(w))
-    }
+    fun replaceMarked(words: Set<String>) = db.tx { replaceTable("marked_words", words, "word") }
 
     fun setMarked(word: String, known: Boolean) {
         if (known) db.exec("INSERT OR IGNORE INTO marked_words (word) VALUES (?)", arrayOf(word)) else db.exec("DELETE FROM marked_words WHERE word = ?", arrayOf(word))
@@ -246,8 +240,7 @@ class Srs(val db: SqlDb, private val device: String) {
         if (cand.isNotEmpty()) replaceTable(KnownRule.KNOWN_WORDS, column(KnownRule.KNOWN_WORDS, "entry") - cand)
         replaceTable("delta_add", imp.words)
         replaceTable("delta_remove", (column("delta_remove", "entry") - imp.words) + cand)
-        db.exec("DELETE FROM jiten_words")
-        for (w in imp.words) db.exec("INSERT OR IGNORE INTO jiten_words (entry) VALUES (?)", arrayOf(w))
+        replaceTable(KnownRule.JITEN_WORDS, imp.words)
         if (imp.words.isEmpty()) for (k in listOf("jiten_time", "jiten_choice")) db.exec("DELETE FROM meta WHERE key = ?", arrayOf(k))
         else {
             insert("meta", mapOf("key" to "jiten_time", "value" to "${imp.time}"), "OR REPLACE")
@@ -283,9 +276,10 @@ class Srs(val db: SqlDb, private val device: String) {
 
     private fun column(table: String, col: String): Set<String> = db.query("SELECT $col FROM $table") { it.string(0) }.toSet()
 
-    private fun replaceTable(table: String, values: Set<String>) {
-        db.exec("DELETE FROM $table")
-        for (v in values) db.exec("INSERT OR IGNORE INTO $table (entry) VALUES (?)", arrayOf(v))
+    private fun replaceTable(table: String, values: Set<String>, col: String = "entry") {
+        val old = column(table, col)
+        for (v in old - values) db.exec("DELETE FROM $table WHERE $col = ?", arrayOf(v))
+        for (v in values - old) db.exec("INSERT OR IGNORE INTO $table ($col) VALUES (?)", arrayOf(v))
     }
 
     fun sharedWords(): Set<String> = column(KnownRule.SHARED_WORDS, "entry")
