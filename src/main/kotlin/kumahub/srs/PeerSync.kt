@@ -261,9 +261,12 @@ class PeerSync(
         if (!paired()) return false
         try {
             val secret = prefs.get(SECRET) ?: return false
+            val t0 = System.nanoTime()
             val store = openStore()
             val req = buildRequest(store)
+            val t1 = System.nanoTime()
             val a = post("http://${hub()}/sync", req.body, mapOf("X-Device" to req.device, "X-Sig" to sign(secret, req.body)))
+            val t2 = System.nanoTime()
             if (a.status == 403) {
                 prefs.put(PAIRED, "false"); prefs.put(SECRET, null)
                 say("kumapie no longer knows this device: pair again")
@@ -274,6 +277,8 @@ class PeerSync(
             val answer = JSONObject(String(a.body))
             if (req.upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return sync() }
             apply(store, answer, req)
+            val ms = { from: Long, to: Long -> (to - from) / 1_000_000 }
+            log("sync timing: build ${ms(t0, t1)} ms, network ${ms(t1, t2)} ms, apply ${ms(t2, System.nanoTime())} ms, up ${req.body.size / 1024} KB, down ${a.body.size / 1024} KB")
             true
         } catch (e: Exception) {
             log("sync with kumapie failed: $e")
