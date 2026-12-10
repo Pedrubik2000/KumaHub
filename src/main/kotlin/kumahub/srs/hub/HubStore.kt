@@ -35,6 +35,7 @@ class HubStore(
     private var known = JSONObject()
     private var carded = JSONObject()
     private var streams = JSONObject()
+    private var settings = JSONObject()
     private var fsrs = JSONObject()
     private var devices = JSONObject()
     private val personal = LinkedHashMap<Pair<String, String>, JSONObject>()
@@ -51,6 +52,7 @@ class HubStore(
             o.optJSONObject("known")?.let { known = it }
             o.optJSONObject("carded")?.let { carded = it }
             o.optJSONObject("streams")?.let { streams = it }
+            o.optJSONObject("settings")?.let { settings = it }
             o.optJSONObject("fsrs")?.let { fsrs = it }
             o.optJSONObject("devices")?.let { devices = it }
             o.optJSONArray("personal")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { personal[it.getString("lang") to it.getString("text")] = it } }
@@ -64,7 +66,7 @@ class HubStore(
             events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } }
         } catch (e: Exception) {
             peers.clear(); pending.clear(); events.clear(); personal.clear(); arrival.clear(); partVer.clear(); verTop = 0; epoch = newEpoch()
-            progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
+            progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); settings = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
             val bad = File(file.absoluteFile.parentFile, file.name + ".bad-" + System.currentTimeMillis())
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
             log("hub: ${file.name} unreadable ($e); ${if (moved) "kept as ${bad.name}" else "COULD NOT be moved aside"}, starting empty")
@@ -130,6 +132,7 @@ class HubStore(
             }
         }
         val newStreams = streams(streams, req.optJSONObject("streams") ?: JSONObject()).also { if (it.second) streamsTags += DeltaSync.wholeTag("streams") }.first
+        val newSettings = settings(settings, req.optJSONObject("settings") ?: JSONObject()).also { if (it.second) streamsTags += DeltaSync.wholeTag("settings") }.first
         val newEvents = ArrayList<JSONObject>()
         req.optJSONArray("events")?.let { a ->
             for (i in 0 until a.length()) {
@@ -150,7 +153,7 @@ class HubStore(
         val added = newEvents.distinctBy { it.getLong("id") }.size
         val changed = added > 0 || fsrsChanged || devicesChanged || listOf(progressTags, cardedTags, knownTags, streamsTags, personalTags).any { it.isNotEmpty() }
         for (t in progressTags + cardedTags + knownTags + streamsTags + personalTags) partVer[t] = ++verTop
-        progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; fsrs = newFsrs; devices = newDevices
+        progress = newProgress; known = newKnown; carded = newCarded; streams = newStreams; settings = newSettings; fsrs = newFsrs; devices = newDevices
         personal.clear(); personal.putAll(newPersonal)
         for (e in newEvents) if (events.put(e.getLong("id"), e) == null) { arrival += e.getLong("id"); reviewedCache = null }
         if (added > 0) reviewedNow().let { now -> if (now.toString() != reviewedLast?.toString()) { partVer[DeltaSync.wholeTag(DeltaSync.REVIEWED)] = ++verTop; reviewedLast = now }; reviewedCache = now }
@@ -161,7 +164,7 @@ class HubStore(
     private fun answer(added: Int, since: JSONObject?) = JSONObject().put("format", FORMAT).put("device", hubName).put("person", person).put("made", System.currentTimeMillis())
         .apply {
             DeltaSync.select(this, since, epoch, partVer, arrival.size,
-                part = { when (it) { "known" -> known; "personal" -> JSONArray(personal.values.toList()); "streams" -> streams; else -> reviewed() } },
+                part = { when (it) { "known" -> known; "personal" -> JSONArray(personal.values.toList()); "streams" -> streams; "settings" -> settings; else -> reviewed() } },
                 keyed = { if (it == "progress") progress else carded },
                 events = { from -> JSONArray(if (from == null) events.values.toList() else arrival.subList(from, arrival.size).map { events.getValue(it) }) })
             put("seq", JSONObject().put("epoch", epoch).put("top", arrival.size))
@@ -172,7 +175,7 @@ class HubStore(
 
     private fun save() {
         val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("pending", JSONObject(pending as Map<*, *>))
-            .put("progress", progress).put("known", known).put("carded", carded).put("streams", streams).put("fsrs", fsrs).put("devices", devices)
+            .put("progress", progress).put("known", known).put("carded", carded).put("streams", streams).put("settings", settings).put("fsrs", fsrs).put("devices", devices)
             .put("personal", JSONArray(personal.values.toList())).put("events", JSONArray(events.values.toList()))
             .put("epoch", epoch).put("arrival", JSONArray(arrival)).put("partVer", JSONObject(partVer as Map<*, *>))
         file.absoluteFile.parentFile?.mkdirs()
@@ -181,6 +184,19 @@ class HubStore(
         Files.move(tmp.toPath(), file.absoluteFile.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
+
+    private fun settings(mine: JSONObject, theirs: JSONObject): Pair<JSONObject, Boolean> {
+        val out = copy(mine); var dirty = false
+        for (k in theirs.keys()) {
+            val b = theirs.optJSONObject(k)?.takeIf { it.has("v") && it.opt("t") is Number } ?: continue
+            val a = out.optJSONObject(k)
+            val t = b.getLong("t"); val by = b.optString("by")
+            if (a == null || t > a.optLong("t") || (t == a.optLong("t") && by > a.optString("by"))) {
+                out.put(k, JSONObject().put("v", b.get("v")).put("t", t).put("by", by)); dirty = true
+            }
+        }
+        return out to dirty
+    }
 
     private fun streams(mine: JSONObject, theirs: JSONObject): Pair<JSONObject, Boolean> {
         val out = copy(mine); var dirty = false

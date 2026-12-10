@@ -4,7 +4,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 object DeltaSync {
-    val WHOLE = listOf("known", "personal", "streams", "reviewed")
+    val WHOLE = listOf("known", "personal", "streams", "settings", "reviewed")
     const val REVIEWED = "reviewed"
     const val PROGRESS = "p"
     const val CARDED = "c"
