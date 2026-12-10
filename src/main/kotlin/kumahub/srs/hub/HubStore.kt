@@ -84,6 +84,10 @@ class HubStore(
         save()
     }
 
+    @Synchronized fun removePeer(device: String) { peers.remove(device); pending.remove(device); save() }
+
+    fun peers(): Set<String> = peers.keys + pending.keys
+
     @Synchronized fun confirm(device: String, secret: String) {
         if (pending[device] != secret) return
         peers[device] = secret; pending.remove(device); save()

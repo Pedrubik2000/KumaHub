@@ -91,5 +91,9 @@ class HubRoutesTest {
         assertEquals(PeerSync.PairState.Paired("Tablet"), PeerSync.pairPeer(b.at(), a.store, secret))
         assertEquals(200, PeerSync.open(b.at(), "/have", "PC", a.store.secretOf("Tablet")!!).responseCode)
         assertEquals(200, PeerSync.open(a.at(), "/have", "Tablet", b.store.secretOf("PC")!!).responseCode)
+        assertEquals(setOf("PC"), b.store.peers())
+        b.store.removePeer("PC")
+        assertEquals(emptySet<String>(), b.store.peers())
+        assertEquals(403, PeerSync.open(b.at(), "/have", "PC", a.store.secretOf("Tablet")!!).responseCode)
     }
 }
