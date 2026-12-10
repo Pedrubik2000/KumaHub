@@ -49,6 +49,29 @@ class PeerSync(
         fun verify(secret: String, body: ByteArray, sig: String?): Boolean =
             sig != null && MessageDigest.isEqual(sign(secret, body).toByteArray(), sig.toByteArray())
 
+        fun routeBytes(path: String, body: ByteArray): ByteArray = "$path\n".toByteArray() + body
+
+        fun newSecret(): String = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+        fun open(address: String, path: String, device: String, secret: String, body: ByteArray? = null, from: Long = 0): HttpURLConnection =
+            (URL("http://${address.trim()}$path").openConnection() as HttpURLConnection).apply {
+                connectTimeout = 5_000
+                readTimeout = 120_000
+                setRequestProperty("X-Device", device)
+                setRequestProperty("X-Sig", sign(secret, routeBytes(path, body ?: ByteArray(0))))
+                if (from > 0) setRequestProperty("Range", "bytes=$from-")
+                if (body != null) { requestMethod = "POST"; doOutput = true; setFixedLengthStreamingMode(body.size); outputStream.use { it.write(body) } }
+            }
+
+        fun pairPeer(address: String, me: kumahub.srs.hub.HubStore, secret: String): PairState = try {
+            val a = post("http://${address.trim()}/pair", JSONObject().put("device", me.hubName).put("secret", secret).toString().toByteArray(), emptyMap())
+            when (a.status) {
+                200 -> JSONObject(String(a.body)).getString("device").let { me.addPeer(it, secret); PairState.Paired(it) }
+                202 -> PairState.Waiting(code(secret))
+                else -> PairState.Failed(String(a.body).ifBlank { "answered ${a.status}" })
+            }
+        } catch (e: Exception) { PairState.Failed("Can't reach $address: ${e.message ?: e}") }
+
         private fun mac(secret: String, data: ByteArray) =
             Mac.getInstance("HmacSHA256").apply { init(SecretKeySpec(secret.toByteArray(Charsets.UTF_8), "HmacSHA256")) }.doFinal(data)
 

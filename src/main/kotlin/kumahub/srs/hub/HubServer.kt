@@ -3,10 +3,17 @@ package kumahub.srs.hub
 import kumahub.srs.PeerSync
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.io.InputStream
+import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.URLDecoder
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.concurrent.thread
 
 class HubServer(
@@ -31,6 +38,11 @@ class HubServer(
         const val MAX_PAIR_BODY = 4 * 1024
         const val MAX_DEVICE = 100
         const val MAX_ASKING = 8
+        const val MAX_CONNECTIONS = 32
+        const val MAX_STREAMS = 4
+        const val MAX_ROUTE_BODY = 1 shl 20
+        private const val STUCK_MS = 30_000L
+        private val BUILT_IN = setOf("/pair", "/sync", "/setup")
         const val DEADLINE_MS = 60_000L
         private const val DRAIN_MS = 2_000L
         private const val STALE_MS = 20_000L
@@ -45,13 +57,22 @@ class HubServer(
         @Volatile var seen = 0L
     }
 
-    class Reply(val status: Int, val body: ByteArray, val sig: String? = null)
+    class Reply(val status: Int, val body: ByteArray, val sig: String? = null, val file: File? = null)
+
+    class Call(val device: String, val path: String, val query: Map<String, String>, val body: ByteArray)
+
+    private val routes = ConcurrentHashMap<String, (Call) -> Reply>()
+
+    fun route(path: String, handler: (Call) -> Reply) { routes[path] = handler }
 
     private val asking = ArrayList<Asking>()
     private val conflicts = HashMap<String, Long>()
     private var socket: ServerSocket? = null
     private var acceptor: Thread? = null
-    private var current: Socket? = null
+    private val open = ConcurrentHashMap.newKeySet<Socket>()
+    private val busy = AtomicInteger()
+    private val streams = AtomicInteger()
+    private val serial = Any()
 
     val localPort: Int get() = socket?.localPort ?: -1
     val running: Boolean @Synchronized get() = socket != null
@@ -63,7 +84,11 @@ class HubServer(
         acceptor = thread(isDaemon = true, name = "kumahon-hub") {
             while (!s.isClosed) {
                 val c = runCatching { s.accept() }.getOrNull() ?: break
-                runCatching { c.use { handle(it) } }.onFailure { log("hub: $it") }
+                if (busy.incrementAndGet() > MAX_CONNECTIONS) { busy.decrementAndGet(); runCatching { c.close() }; continue }
+                open += c
+                thread(isDaemon = true, name = "kumahon-hub-call") {
+                    try { runCatching { c.use { handle(it) } }.onFailure { log("hub: $it") } } finally { open -= c; busy.decrementAndGet() }
+                }
             }
         }
         log("hub: answering on port ${s.localPort}")
@@ -71,7 +96,7 @@ class HubServer(
     @Volatile private var partsLogged = false
 
     fun stop(wait: Boolean = true) {
-        val t = synchronized(this) { runCatching { socket?.close() }; socket = null; runCatching { current?.close() }; acceptor.also { acceptor = null } }
+        val t = synchronized(this) { runCatching { socket?.close() }; socket = null; open.forEach { runCatching { it.close() } }; acceptor.also { acceptor = null } }
         if (wait && t != null && t !== Thread.currentThread()) runCatching { t.join(5_000) }
     }
 
@@ -97,9 +122,9 @@ class HubServer(
     private fun handle(c: Socket) {
         if (!c.inetAddress.let { it.isLoopbackAddress || it.isSiteLocalAddress || it.isLinkLocalAddress }) return
         c.soTimeout = minOf(30_000L, deadlineMs).toInt()
-        synchronized(this) { current = c }
         var deadline = System.nanoTime() + deadlineMs * 1_000_000
         var bodyRead = false
+        var range: String? = null
         val input = c.getInputStream().buffered()
         val a = try {
             val path = line(input, deadline).split(" ").getOrNull(1) ?: ""
@@ -110,7 +135,9 @@ class HubServer(
                 if (headers.size >= MAX_HEADERS) throw HttpError(431)
                 headers[h.substringBefore(':').trim().lowercase()] = h.substringAfter(':').trim()
             }
+            range = headers["range"]
             val gated = gate(path)
+            val routed = routes.containsKey(path.substringBefore('?'))
             val length = headers["content-length"]?.toLongOrNull() ?: 0L
             if (length in 1..MAX_BODY) deadline += (length shr 20) * perMiBMs * 1_000_000
             when {
@@ -118,20 +145,27 @@ class HubServer(
                 length < 0 -> Reply(400, ByteArray(0))
                 length > MAX_BODY -> Reply(413, ByteArray(0))
                 path == "/pair" && length > MAX_PAIR_BODY -> Reply(413, ByteArray(0))
-                path == "/sync" && store.secretsOf(headers["x-device"]).isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
+                routed && length > MAX_ROUTE_BODY -> Reply(413, ByteArray(0))
+                !routed && path !in BUILT_IN -> Reply(404, ByteArray(0))
+                (path == "/sync" || routed) && store.secretsOf(headers["x-device"]).isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
                 else -> {
-                    val body = ByteArray(length.toInt())
-                    var n = 0
-                    while (n < body.size) {
-                        if (System.nanoTime() > deadline) return
-                        val r = input.read(body, n, body.size - n); if (r < 0) break; n += r
+                    fun body(): ByteArray? {
+                        val body = ByteArray(length.toInt())
+                        var n = 0
+                        while (n < body.size) {
+                            if (System.nanoTime() > deadline) return null
+                            val r = input.read(body, n, body.size - n); if (r < 0) break; n += r
+                        }
+                        bodyRead = true
+                        return body
                     }
-                    bodyRead = true
-                    answer(path, headers["x-device"], headers["x-sig"], body)
+                    if (routed) routeAnswer(path, headers["x-device"], headers["x-sig"], body() ?: return)
+                    else synchronized(serial) { deadline = System.nanoTime() + deadlineMs * 1_000_000 + (length shr 20) * perMiBMs * 1_000_000; answer(path, headers["x-device"], headers["x-sig"], body() ?: return) }
                 }
             }
         } catch (e: HttpError) { Reply(e.status, ByteArray(0)) }
         val out = c.getOutputStream()
+        if (a.file != null && a.status == 200) return sendFile(c, out, a.file, range)
         out.write(("HTTP/1.1 ${a.status} X\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${a.body.size}\r\n" +
             (a.sig?.let { "X-Sig: $it\r\n" } ?: "") + "Connection: close\r\n\r\n").toByteArray())
         out.write(a.body)
@@ -148,6 +182,55 @@ class HubServer(
                 val r = input.read(buf); if (r < 0) break; total += r
             }
         }
+    }
+
+    private fun routeAnswer(path: String, device: String?, sig: String?, body: ByteArray): Reply {
+        val secrets = store.secretsOf(device)
+        val secret = secrets.firstOrNull { PeerSync.verify(it, PeerSync.routeBytes(path, body), sig) }
+            ?: return Reply(403, tr(if (secrets.isEmpty()) NOT_PAIRED else WRONG_SIG).toByteArray())
+        val bare = path.substringBefore('?')
+        val query = runCatching {
+            path.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
+                .associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
+        }.getOrNull() ?: return Reply(400, ByteArray(0))
+        val r =runCatching { routes.getValue(bare)(Call(device!!, bare, query, body)) }.getOrElse { Reply(422, (it.message ?: it.toString()).toByteArray()) }
+        return if (r.file != null) r else Reply(r.status, r.body, PeerSync.sign(secret, r.body))
+    }
+
+    private fun sendFile(c: Socket, out: OutputStream, f: File, range: String?) {
+        fun empty(status: Int, extra: String = "") { out.write("HTTP/1.1 $status X\r\n${extra}Content-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush() }
+        if (!f.isFile) return empty(404)
+        val total = f.length()
+        val m = range?.let { Regex("bytes=(\\d*)-(\\d*)").matchEntire(it.trim()) }
+        val a = m?.groupValues?.get(1)?.toLongOrNull()
+        val b = m?.groupValues?.get(2)?.toLongOrNull()
+        val (from, to) = when {
+            range == null -> 0L to total - 1
+            m == null || m.groupValues[1].isNotEmpty() && a == null || m.groupValues[2].isNotEmpty() && b == null -> -1L to -1L
+            a == null -> if (b == null) -1L to -1L else (total - b).coerceAtLeast(0L) to total - 1
+            else -> a to minOf(b ?: Long.MAX_VALUE, total - 1)
+        }
+        if (range != null && (from < 0 || from > to)) return empty(416, "Content-Range: bytes */$total\r\n")
+        if (streams.incrementAndGet() > MAX_STREAMS) { streams.decrementAndGet(); return empty(503) }
+        val moved = AtomicLong(System.nanoTime())
+        val dog = thread(isDaemon = true, name = "kumahon-hub-stuck") {
+            runCatching { while (true) { Thread.sleep(5_000); if (System.nanoTime() - moved.get() > STUCK_MS * 1_000_000) { c.close(); break } } }
+        }
+        try {
+            val len = maxOf(0L, to - from + 1)
+            out.write(((if (range == null) "HTTP/1.1 200 X\r\n" else "HTTP/1.1 206 X\r\nContent-Range: bytes $from-$to/$total\r\n") +
+                "Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: $len\r\nConnection: close\r\n\r\n").toByteArray())
+            RandomAccessFile(f, "r").use { raf ->
+                raf.seek(from)
+                val buf = ByteArray(64 * 1024)
+                var left = len
+                while (left > 0) {
+                    val r = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (r < 0) break
+                    out.write(buf, 0, r); left -= r; moved.set(System.nanoTime())
+                }
+            }
+            out.flush()
+        } finally { dog.interrupt(); streams.decrementAndGet() }
     }
 
     private fun line(input: InputStream, deadline: Long): String {
