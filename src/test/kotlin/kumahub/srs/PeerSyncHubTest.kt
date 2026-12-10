@@ -24,11 +24,12 @@ class PeerSyncHubTest {
         var carded: JSONObject? = null
         var stale = false
         var sentCarded: JSONObject? = null
+        var sent: JSONObject? = null
         var during: (() -> Unit)? = null
         val server: HttpServer = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0).also { srv ->
             srv.createContext("/sync") { ex ->
                 val req = JSONObject(String(ex.requestBody.readBytes()))
-                sentCarded = req.optJSONObject("carded")
+                sentCarded = req.optJSONObject("carded"); sent = req
                 during?.also { during = null }?.invoke()
                 val (t, w) = if (stale) { stale = false; 5L to setOf("x") } else {
                     req.optJSONObject("known")?.optJSONObject("ja")?.let { k ->
@@ -49,9 +50,17 @@ class PeerSyncHubTest {
 
     private val store by lazy { Srs(JdbcSqlDb(File(dir, "p.db")).also { open += it }, "kumahon tab") }
 
-    private fun peer(hub: Hub): PeerSync {
+    private fun peer(hub: Hub, body: (JSONObject) -> Unit = {}, answered: (JSONObject) -> Unit = {}): PeerSync {
         val m = HashMap<String, String?>(mapOf(PeerSync.PAIRED to "true", PeerSync.SECRET to secret, PeerSync.DEVICE_NAME to "kumahon tab", PeerSync.HUB to "127.0.0.1:${hub.server.address.port}"))
-        return PeerSync(m.asPrefs(), { store }, "m")
+        return PeerSync(m.asPrefs(), { store }, "m", body = body, answered = answered)
+    }
+
+    @Test fun theHooksAddPartsAndSeeTheWholeAnswer() {
+        val hub = Hub(10, setOf("k"))
+        var seen: JSONObject? = null
+        syncs(peer(hub, body = { it.put("progress", JSONObject().put("PC", JSONObject().put("made", 3))) }, answered = { seen = it }))
+        assertEquals(3, hub.sent!!.getJSONObject("progress").getJSONObject("PC").getInt("made"))
+        assertEquals(listOf("k"), seen!!.getJSONObject("known").getJSONObject("ja").getJSONArray("words").toList())
     }
 
     private fun imp(vararg w: String) = KnownImport(0, w.toSet())

@@ -21,6 +21,8 @@ class PeerSync(
     private val model: String,
     val app: String = SyncProtocol.KUMAHON,
     private val log: (String) -> Unit = {},
+    private val body: (JSONObject) -> Unit = {},
+    private val answered: (JSONObject) -> Unit = {},
 ) {
     companion object {
         const val DEFAULT_HUB = "127.0.0.1:47823"
@@ -222,6 +224,7 @@ class PeerSync(
             .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
             .put("events", upload).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
             .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
+            .also(body)
             .toString().toByteArray(Charsets.UTF_8)
         return Req(body, device, events, upload, keyed, upto, sent, keySet, cut)
     }
@@ -277,6 +280,7 @@ class PeerSync(
             val answer = JSONObject(String(a.body))
             if (req.upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return sync() }
             apply(store, answer, req)
+            answered(answer)
             val ms = { from: Long, to: Long -> (to - from) / 1_000_000 }
             log("sync timing: build ${ms(t0, t1)} ms, network ${ms(t1, t2)} ms, apply ${ms(t2, System.nanoTime())} ms, up ${req.body.size / 1024} KB, down ${a.body.size / 1024} KB")
             true
