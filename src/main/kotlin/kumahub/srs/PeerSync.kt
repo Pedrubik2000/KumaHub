@@ -163,6 +163,13 @@ class PeerSync(
 
     fun pair(): PairState = pair(hub())
 
+    fun adopt(hub: String, secret: String, name: String, hubApp: String?) = synchronized(lock) {
+        if (hub != hub()) prefs.put(HUB, hub)
+        prefs.put(HUB_APP, hubApp)
+        prefs.put(SECRET, secret); prefs.put(PENDING_HUB, null); prefs.put(PENDING_SECRET, null)
+        prefs.put(PAIRED, "true"); prefs.put(NAME, name); openStore().forgetShared(); knownSig = null
+    }
+
     fun pair(address: String, syncAfter: Boolean = false): PairState = synchronized(lock) {
         val hub = address.trim()
         val switching = paired() && hub != hub()
@@ -175,10 +182,7 @@ class PeerSync(
             when (a.status) {
                 200 -> JSONObject(String(a.body)).let { reply ->
                     val name = reply.optString("device", "kumapie")
-                    prefs.put(HUB_APP, reply.optString("app").ifEmpty { null })
-                    if (hub != hub()) prefs.put(HUB, hub)
-                    prefs.put(SECRET, secret); prefs.put(PENDING_HUB, null); prefs.put(PENDING_SECRET, null)
-                    prefs.put(PAIRED, "true"); prefs.put(NAME, name); openStore().forgetShared(); knownSig = null
+                    adopt(hub, secret, name, reply.optString("app").ifEmpty { null })
                     PairState.Paired(name)
                 }
                 202 -> PairState.Waiting(code(secret))
