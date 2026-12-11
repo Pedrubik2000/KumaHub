@@ -396,9 +396,9 @@ class Srs(val db: SqlDb, private val device: String) {
         }
 
         const val DELETED = "kumapie::deleted"
-        private const val CARD_COLS = "id, note, ord, word, sentence, meaning, fields, tags, show, episode, scene, created, modified, stability, difficulty, last_review, due"
+        internal const val CARD_COLS = "id, note, ord, word, sentence, meaning, fields, tags, show, episode, scene, created, modified, stability, difficulty, last_review, due"
 
-        private fun card(c: SqlRow) = Card(
+        internal fun card(c: SqlRow) = Card(
             c.long(0), c.long(1), c.int(2), c.string(3), c.string(4), c.string(5), c.string(6), c.string(7),
             c.stringOrNull(8), c.stringOrNull(9), if (c.isNull(10)) null else c.int(10), c.long(11), c.long(12),
             if (c.isNull(13)) null else c.double(13), if (c.isNull(14)) null else c.double(14),
@@ -424,6 +424,11 @@ class Srs(val db: SqlDb, private val device: String) {
             "CREATE TABLE IF NOT EXISTS jiten_pending (entry TEXT PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS carded_devices (device TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS my_marks (word TEXT PRIMARY KEY, known INTEGER NOT NULL, time INTEGER NOT NULL)",
+            "CREATE TABLE IF NOT EXISTS hub_rev (card INTEGER PRIMARY KEY, rev INTEGER NOT NULL, by TEXT)",
+            "CREATE INDEX IF NOT EXISTS hub_rev_rev ON hub_rev(rev)",
+            "CREATE TRIGGER IF NOT EXISTS hub_rev_ins AFTER INSERT ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev, by) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev), NULL); END",
+            "CREATE TRIGGER IF NOT EXISTS hub_rev_upd AFTER UPDATE OF word, sentence, meaning, fields, tags, modified ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev, by) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev), NULL); END",
+            "INSERT OR IGNORE INTO hub_rev (card, rev) SELECT id, 1 FROM cards",
         )
 
         val SCHEMA = listOf(

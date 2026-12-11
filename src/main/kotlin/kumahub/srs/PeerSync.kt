@@ -23,6 +23,7 @@ class PeerSync(
     private val log: (String) -> Unit = {},
     private val body: (JSONObject) -> Unit = {},
     private val answered: (JSONObject) -> Unit = {},
+    private val media: java.io.File? = null,
 ) {
     companion object {
         const val DEFAULT_HUB = "127.0.0.1:47823"
@@ -38,6 +39,9 @@ class PeerSync(
         const val PENDING_SECRET = "pending_secret"
         const val HUB_APP = "hub_app"
         const val SINCE = "since"
+        const val CARDS_REV = "cards_rev"
+        const val CARDS_HUB = "cards_hub"
+        const val CARDS_UP = 300
         private const val FORMAT = "kumapie-device-1"
         private val lock = Any()
 
@@ -220,7 +224,9 @@ class PeerSync(
         state
     }
 
-    internal class Req(val body: ByteArray, val device: String, val events: JSONArray, val upload: JSONArray, val keyed: List<JSONObject>, val upto: Long?, val sent: JSONObject?, val keySet: Int, val cut: Long)
+    internal class Req(val body: ByteArray, val device: String, val events: JSONArray, val upload: JSONArray, val keyed: List<JSONObject>, val upto: Long?, val sent: JSONObject?, val keySet: Int, val cut: Long, val cardsSent: Map<String, Pair<Long, Long>> = emptyMap())
+
+    private fun cardsRev(): Long = prefs.get(CARDS_REV)?.toLongOrNull()?.takeIf { prefs.get(CARDS_HUB) == hub() } ?: 0L
 
     internal fun buildRequest(store: Srs): Req {
         val dump = store.dump()
@@ -244,6 +250,16 @@ class PeerSync(
             ?.takeIf { it.optString("hub") == hub() }
         val epoch = since?.optString("epoch") ?: cache?.optString("epoch")
         val sent = cache?.takeIf { it.optString("epoch") == epoch }
+        val cardsSent = LinkedHashMap<String, Pair<Long, Long>>()
+        val cardsPart = media?.let {
+            val up = JSONArray()
+            for (c in store.outboxCards()) {
+                if (cardsSent.size >= CARDS_UP) break
+                val w = CardWire.of(c) ?: continue
+                if (cardsSent.putIfAbsent(w.key, c.id to c.modified) == null) up.put(CardWire.json(w))
+            }
+            JSONObject().put("since", cardsRev()).put("up", up)
+        }
         val body = JSONObject().put("format", FORMAT).put("device", device).put("person", "me").put("made", System.currentTimeMillis())
             .apply {
                 if (epoch != null) put("since", DeltaSync.claim(epoch, since?.optLong("seq"), sent))
@@ -251,9 +267,10 @@ class PeerSync(
             .put("app", app).put("caps", JSONArray(SyncProtocol.CAPS)).apply { label?.ifBlank { null }?.let { put("label", it) } }
             .put("events", upload).put("carded", own(device, keys.values)).apply { progress(store.myMarks(), device, read, books)?.let { put("progress", it) } }
             .apply { store.pendingShared()?.let { (t, w) -> put("known", JSONObject().put(Srs.LANG, JSONObject().put("time", t).put("words", JSONArray(w)))) } }
+            .apply { cardsPart?.let { put("cards", it) } }
             .also(body)
             .toString().toByteArray(Charsets.UTF_8)
-        return Req(body, device, events, upload, keyed, upto, sent, keySet, cut)
+        return Req(body, device, events, upload, keyed, upto, sent, keySet, cut, cardsSent)
     }
 
     internal fun apply(store: Srs, answer: JSONObject, req: Req) {
@@ -262,6 +279,7 @@ class PeerSync(
         prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
         answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }
         answer.optJSONObject("carded")?.let { store.takeCarded(it, device) }
+        answer.optJSONObject("cards")?.let { takeCards(store, it, req) }
         val theirs = answer.optJSONArray("events") ?: JSONArray()
         val incoming = List(theirs.length()) { theirs.getJSONObject(it) }
         val ours = byKey(store.cards().map { it.id to keyOf(it) })
@@ -287,9 +305,64 @@ class PeerSync(
         log("sync with kumapie ok: sent ${upload.length()} of ${events.length()}, took ${take.size}")
     }
 
+    @Volatile private var mediaWanted: Pair<List<String>, List<String>> = emptyList<String>() to emptyList()
+
+    private fun takeCards(store: Srs, c: JSONObject, req: Req) {
+        val ok = c.optJSONArray("ok")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        store.sentCards(ok.mapNotNull { req.cardsSent[it] }.toMap())
+        val down = c.optJSONArray("down") ?: JSONArray()
+        val names = LinkedHashSet<String>()
+        synchronized(store.mineLock) {
+            for (i in 0 until down.length()) {
+                val w = down.optJSONObject(i)?.let(CardWire::read) ?: continue
+                store.putCard(w)
+                names += CardWire.media(w.fields)
+            }
+        }
+        prefs.put(CARDS_REV, c.optLong("rev").toString()); prefs.put(CARDS_HUB, hub())
+        val need = c.optJSONArray("need")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().filter(CardWire::safe)
+        mediaWanted = need to names.filter { n -> media?.let { !java.io.File(it, n).isFile } == true }
+        if (down.length() > 0 || ok.isNotEmpty()) log("cards: sent ${ok.size}, took ${down.length()}")
+        if (c.optBoolean("more") || req.cardsSent.size >= CARDS_UP) more = true
+    }
+
+    @Volatile private var more = false
+
+    private fun moveMedia(secret: String) {
+        val dir = media ?: return
+        val (up, down) = mediaWanted.also { mediaWanted = emptyList<String>() to emptyList() }
+        val device = deviceName()
+        for (n in up) {
+            val f = java.io.File(dir, n).takeIf { it.isFile && it.length() <= kumahub.srs.hub.HubServer.MAX_BODY } ?: continue
+            runCatching { open(hub(), "/media/put?n=$n", device, secret, f.readBytes()).run { try { check(responseCode == 200) { "put $n: $responseCode" } } finally { disconnect() } } }
+                .onFailure { log("media up $n failed: $it") }
+        }
+        dir.mkdirs()
+        for (n in down) runCatching {
+            val u = open(hub(), "/media/get?n=$n", device, secret)
+            try {
+                if (u.responseCode != 200) return@runCatching
+                val tmp = java.io.File(dir, ".$n.part")
+                u.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                java.nio.file.Files.move(tmp.toPath(), java.io.File(dir, n).toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+            } finally { u.disconnect() }
+        }.onFailure { log("media down $n failed: $it") }
+    }
+
     fun sync(): Boolean = synchronized(lock) {
+        var rounds = 0
+        var ok: Boolean
+        do {
+            more = false
+            ok = syncOnce()
+            if (ok) prefs.get(SECRET)?.let(::moveMedia)
+        } while (ok && more && ++rounds < 50)
+        ok
+    }
+
+    private fun syncOnce(): Boolean {
         if (!paired()) return false
-        try {
+        return try {
             val secret = prefs.get(SECRET) ?: return false
             val t0 = System.nanoTime()
             val store = openStore()
@@ -305,7 +378,7 @@ class PeerSync(
             if (a.status != 200) error(String(a.body).ifBlank { "kumapie answered ${a.status}" })
             check(verify(secret, a.body, a.sig)) { "wrong signature from kumapie: pair again" }
             val answer = JSONObject(String(a.body))
-            if (req.upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return sync() }
+            if (req.upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return syncOnce() }
             apply(store, answer, req)
             answered(answer)
             val ms = { from: Long, to: Long -> (to - from) / 1_000_000 }

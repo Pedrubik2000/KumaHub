@@ -28,6 +28,7 @@ class HubServer(
     private val tr: (String) -> String = { it },
     private val onChange: () -> Unit = {},
     private val merger: ((JSONObject) -> JSONObject)? = null,
+    private val cards: CardHub? = null,
 ) {
     companion object {
         const val PORT = 47823
@@ -64,7 +65,11 @@ class HubServer(
 
     private val routes = ConcurrentHashMap<String, (Call) -> Reply>()
 
-    fun route(path: String, handler: (Call) -> Reply) { routes[path] = handler }
+    private val limits = ConcurrentHashMap<String, Int>()
+
+    fun route(path: String, maxBody: Int = MAX_ROUTE_BODY, handler: (Call) -> Reply) { limits[path] = maxBody; routes[path] = handler }
+
+    init { cards?.routes(this) }
 
     private val asking = ArrayList<Asking>()
     private val conflicts = HashMap<String, Long>()
@@ -147,7 +152,7 @@ class HubServer(
                 length < 0 -> Reply(400, ByteArray(0))
                 length > MAX_BODY -> Reply(413, ByteArray(0))
                 path == "/pair" && length > MAX_PAIR_BODY -> Reply(413, ByteArray(0))
-                routed && length > MAX_ROUTE_BODY -> Reply(413, ByteArray(0))
+                routed && length > (limits[path.substringBefore('?')] ?: MAX_ROUTE_BODY) -> Reply(413, ByteArray(0))
                 !routed && path !in BUILT_IN -> Reply(404, ByteArray(0))
                 (path == "/sync" || routed) && store.secretsOf(headers["x-device"]).isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
                 else -> {
@@ -273,7 +278,7 @@ class HubServer(
                     val t0 = System.nanoTime()
                     val req = JSONObject(String(body, Charsets.UTF_8))
                     val t1 = System.nanoTime()
-                    val merged = (merger ?: { r: JSONObject -> store.merge(r) })(req)
+                    val merged = (merger ?: { r: JSONObject -> store.merge(r) })(req).also { cards?.merge(req, it) }
                     val t2 = System.nanoTime()
                     val out = merged.toString().toByteArray(Charsets.UTF_8)
                     if (!partsLogged) { partsLogged = true; log("hub: answer parts KB · " + merged.keys().asSequence().map { k -> k to merged.opt(k).toString().length / 1024 }.sortedByDescending { it.second }.joinToString { (k, kb) -> "$k $kb" }) }
