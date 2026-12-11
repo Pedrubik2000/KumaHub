@@ -71,6 +71,31 @@ class HubRoutesTest {
         assertEquals(400, PeerSync.open(hub.at(), "/vol?x=%zz", "Tab", "s1").responseCode)
     }
 
+    @Test fun aRouteRelaysAStreamFromAnotherDeviceWithItsRange() {
+        val data = ByteArray(300_000) { (it % 251).toByte() }
+        val f = File(dir, "ep.mkv").apply { writeBytes(data) }
+        val phone = server("Phone").apply { store.addPeer("Hub", "s2"); route("/file") { HubServer.Reply(200, ByteArray(0), file = f) } }
+        val hub = server("Hub").apply {
+            store.addPeer("Tab", "s1")
+            route("/relay") {
+                HubServer.Reply(200, ByteArray(0), open = { range ->
+                    val u = PeerSync.open(phone.at(), "/file", "Hub", "s2").apply { range?.let { setRequestProperty("Range", it) } }
+                    HubServer.Upstream(u.responseCode, u.contentLengthLong, u.getHeaderField("Content-Range"), u.inputStream)
+                })
+            }
+            route("/broken") { HubServer.Reply(200, ByteArray(0), open = { error("phone gone") }) }
+        }
+        PeerSync.open(hub.at(), "/relay", "Tab", "s1").run {
+            assertEquals(200, responseCode); assertEquals("300000", getHeaderField("Content-Length")); assertArrayEquals(data, inputStream.readBytes())
+        }
+        PeerSync.open(hub.at(), "/relay", "Tab", "s1", from = 123_456).run {
+            assertEquals(206, responseCode); assertEquals("bytes 123456-299999/300000", getHeaderField("Content-Range")); assertEquals("bytes", getHeaderField("Accept-Ranges"))
+            assertArrayEquals(data.copyOfRange(123_456, data.size), inputStream.readBytes())
+        }
+        assertEquals(502, PeerSync.open(hub.at(), "/broken", "Tab", "s1").responseCode)
+        assertEquals(403, PeerSync.open(hub.at(), "/relay", "Tab", "wrong").responseCode)
+    }
+
     @Test fun unknownPathsAnswerBeforeTheBody() {
         val hub = server("Hub")
         java.net.Socket("127.0.0.1", hub.localPort).use { s ->

@@ -6,7 +6,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.io.RandomAccessFile
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -57,7 +56,9 @@ class HubServer(
         @Volatile var seen = 0L
     }
 
-    class Reply(val status: Int, val body: ByteArray, val sig: String? = null, val file: File? = null)
+    class Reply(val status: Int, val body: ByteArray, val sig: String? = null, val file: File? = null, val open: ((String?) -> Upstream)? = null)
+
+    class Upstream(val status: Int, val length: Long, val contentRange: String?, val input: InputStream)
 
     class Call(val device: String, val path: String, val query: Map<String, String>, val body: ByteArray, val from: String = "")
 
@@ -166,6 +167,7 @@ class HubServer(
         } catch (e: HttpError) { Reply(e.status, ByteArray(0)) }
         val out = c.getOutputStream()
         if (a.file != null && a.status == 200) return sendFile(c, out, a.file, range)
+        if (a.open != null && a.status == 200) return pump(c, out) { a.open(range) }
         out.write(("HTTP/1.1 ${a.status} X\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${a.body.size}\r\n" +
             (a.sig?.let { "X-Sig: $it\r\n" } ?: "") + "Connection: close\r\n\r\n").toByteArray())
         out.write(a.body)
@@ -195,7 +197,7 @@ class HubServer(
                 .associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
         }.getOrNull() ?: return Reply(400, ByteArray(0))
         val r =runCatching { routes.getValue(bare)(Call(device, bare, query, body, from)) }.getOrElse { Reply(422, (it.message ?: it.toString()).toByteArray()) }
-        return if (r.file != null) r else Reply(r.status, r.body, PeerSync.sign(secret, r.body))
+        return if (r.file != null || r.open != null) r else Reply(r.status, r.body, PeerSync.sign(secret, r.body))
     }
 
     private fun sendFile(c: Socket, out: OutputStream, f: File, range: String?) {
@@ -212,25 +214,36 @@ class HubServer(
             else -> a to minOf(b ?: Long.MAX_VALUE, total - 1)
         }
         if (range != null && (from < 0 || from > to)) return empty(416, "Content-Range: bytes */$total\r\n")
+        val len = maxOf(0L, to - from + 1)
+        pump(c, out) {
+            Upstream(if (range == null) 200 else 206, len, if (range == null) null else "bytes $from-$to/$total", f.inputStream().also { it.channel.position(from) })
+        }
+    }
+
+    private fun pump(c: Socket, out: OutputStream, open: () -> Upstream) {
+        fun empty(status: Int) { out.write("HTTP/1.1 $status X\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); out.flush() }
         if (streams.incrementAndGet() > MAX_STREAMS) { streams.decrementAndGet(); return empty(503) }
         val moved = AtomicLong(System.nanoTime())
+        val input = java.util.concurrent.atomic.AtomicReference<InputStream?>()
         val dog = thread(isDaemon = true, name = "kumahon-hub-stuck") {
-            runCatching { while (true) { Thread.sleep(5_000); if (System.nanoTime() - moved.get() > STUCK_MS * 1_000_000) { c.close(); break } } }
+            runCatching { while (true) { Thread.sleep(5_000); if (System.nanoTime() - moved.get() > STUCK_MS * 1_000_000) { c.close(); input.get()?.close(); break } } }
         }
         try {
-            val len = maxOf(0L, to - from + 1)
-            out.write(((if (range == null) "HTTP/1.1 200 X\r\n" else "HTTP/1.1 206 X\r\nContent-Range: bytes $from-$to/$total\r\n") +
-                "Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\nContent-Length: $len\r\nConnection: close\r\n\r\n").toByteArray())
-            RandomAccessFile(f, "r").use { raf ->
-                raf.seek(from)
+            val up = runCatching(open).getOrElse { return empty(502) }
+            input.set(up.input)
+            up.input.use { inp ->
+                moved.set(System.nanoTime())
+                out.write(("HTTP/1.1 ${up.status} X\r\n" + (up.contentRange?.let { "Content-Range: $it\r\n" } ?: "") +
+                    "Content-Type: application/octet-stream\r\nAccept-Ranges: bytes\r\n" + (if (up.length >= 0) "Content-Length: ${up.length}\r\n" else "") +
+                    "Connection: close\r\n\r\n").toByteArray())
                 val buf = ByteArray(64 * 1024)
-                var left = len
+                var left = if (up.length >= 0) up.length else Long.MAX_VALUE
                 while (left > 0) {
-                    val r = raf.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (r < 0) break
+                    val r = inp.read(buf, 0, minOf(buf.size.toLong(), left).toInt()); if (r < 0) break
                     out.write(buf, 0, r); left -= r; moved.set(System.nanoTime())
                 }
+                out.flush()
             }
-            out.flush()
         } finally { dog.interrupt(); streams.decrementAndGet() }
     }
 
