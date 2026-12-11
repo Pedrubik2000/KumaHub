@@ -30,10 +30,11 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
     fun request(store: Srs, hub: String): Pair<JSONObject, Map<String, Pair<Long, Long>>> {
         val sent = LinkedHashMap<String, Pair<Long, Long>>()
         val up = JSONArray()
+        val revs = store.outboxRevs()
         for (c in store.outboxCards()) {
             if (sent.size >= CARDS_UP) break
             val w = CardWire.of(c) ?: continue
-            if (sent.putIfAbsent(w.key, c.id to store.revOf(c.id)) == null) store.wire(c)?.let(up::put)
+            if (sent.putIfAbsent(w.key, c.id to (revs[c.id] ?: 0L)) == null) store.wire(c)?.let(up::put)
         }
         builtAt = System.currentTimeMillis()
         val part = if (today) JSONObject().put("today", true).put("up", up) else JSONObject().put("since", rev(hub)).put("db", db(hub) ?: "").put("up", up)
@@ -92,7 +93,7 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
         val up = wanted(MEDIA_UP)
         for (n in up.toList()) {
             val f = File(media, n)
-            if (!f.isFile || f.length() > kumahub.srs.hub.HubServer.MAX_BODY || spent(tries, "^$n")) { up -= n; tries.remove("^$n"); log("media up $n: not in ${media.path} or too big, not sent"); continue }
+            if (!f.isFile || f.length() > kumahub.srs.hub.HubServer.MAX_BODY || spent(tries, "^$n")) { log("media up $n: ${if (spent(tries, "^$n")) "retries spent" else "not in ${media.path} or too big"}, not sent"); up -= n; tries.remove("^$n"); continue }
             runCatching { PeerSync.open(hub, "/media/put?n=$n", device, secret, f.readBytes()).run { try { check(responseCode == 200) { "put $n: $responseCode" } } finally { disconnect() } } }
                 .onSuccess { up -= n; tries.remove("^$n") }.onFailure { failed(tries, "^$n"); log("media up $n failed: $it") }
         }
