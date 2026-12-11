@@ -4,6 +4,8 @@ import kumahub.srs.CardWire
 import kumahub.srs.ReviewLimits
 import kumahub.srs.Srs
 import kumahub.srs.history
+import kumahub.srs.mergeContexts
+import kumahub.srs.wire
 import kumahub.srs.queue
 import kumahub.srs.cardByKey
 import kumahub.srs.cardsId
@@ -23,8 +25,8 @@ class CardHub(private val srs: () -> Srs, private val mediaDir: () -> File, priv
     }
 
     fun merge(req: JSONObject, answer: JSONObject) {
-        val media = mediaDir()
         val c = req.optJSONObject("cards") ?: return
+        val media = mediaDir()
         val from = req.optString("device")
         val store = srs()
         val id = store.cardsId()
@@ -37,14 +39,18 @@ class CardHub(private val srs: () -> Srs, private val mediaDir: () -> File, priv
             for (i in 0 until up.length()) {
                 val w = up.optJSONObject(i)?.let(CardWire::read) ?: continue
                 runCatching {
-                    if (store.putCard(w, relay = true) == null) store.cardByKey(w.key, w.word)?.let(CardWire::of)?.let { back.put(CardWire.json(it)) }
+                    val o = up.getJSONObject(i)
+                    val mine = store.putCard(w, relay = true)
+                    val card = store.cardByKey(w.key, w.word)
+                    card?.let { store.mergeContexts(it.id, o.optJSONArray("contexts")) }
+                    if (mine == null) card?.let(store::wire)?.let(back::put)
                     ok.put(w.key)
-                    CardWire.media(w.fields).filterNot { File(media, it).isFile }.forEach(need::add)
+                    CardWire.media(o).filterNot { File(media, it).isFile }.forEach(need::add)
                 }.onFailure { log("cards: ${w.key} from $from not stored: $it") }
             }
         }
         if (c.optBoolean("today")) {
-            val today = store.queue(System.currentTimeMillis(), limits()).mapNotNull { c -> CardWire.of(c)?.let { CardWire.json(it).put("history", store.history(c.id)) } }
+            val today = store.queue(System.currentTimeMillis(), limits()).mapNotNull { c -> store.wire(c)?.put("history", store.history(c.id)) }
             answer.put("cards", JSONObject().put("db", id).put("today", JSONArray(today)).put("need", JSONArray(need)).put("ok", ok))
             log("cards: $from (today) sent ${up.length()}, got ${today.size}")
             return
@@ -52,7 +58,7 @@ class CardHub(private val srs: () -> Srs, private val mediaDir: () -> File, priv
         val top = store.topRev()
         val down = store.changedSince(since, top, PAGE)
         val more = down.size == PAGE
-        down.forEach { (card, _) -> CardWire.of(card)?.let { back.put(CardWire.json(it)) } }
+        down.forEach { (card, _) -> store.wire(card)?.let(back::put) }
         answer.put("cards", JSONObject().put("db", id)
             .put("rev", if (more) down.last().second else top)
             .put("more", more)

@@ -20,6 +20,10 @@ object CardWire {
         return (AUDIO.findAll(text).map { it.groupValues[1] } + IMG.findAll(text).map { it.groupValues[1] }).filter(::safe).toSet()
     }
 
+    fun media(o: JSONObject): Set<String> = media(o.optString("fields", "{}")) + (o.optJSONArray("contexts")?.let { a ->
+        (0 until a.length()).mapNotNull { a.optJSONObject(it)?.takeUnless { x -> x.isNull("image") }?.optString("image")?.takeIf(::safe) }
+    }.orEmpty())
+
     fun of(c: Srs.Card): Wire? = PeerSync.keyOf(c)?.let { key ->
         Wire(key, c.word, c.sentence, c.meaning, c.fields, c.tags, c.show, c.episode, c.scene, c.created, c.modified)
     }

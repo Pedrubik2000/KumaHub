@@ -273,7 +273,7 @@ class PeerSync(
         prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
         answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }
         answer.optJSONObject("carded")?.let { store.takeCarded(it, device) }
-        answer.optJSONObject("cards")?.let { if (cards?.take(store, it, req.cardsSent, hub(), device) == true) more = true }
+        answer.optJSONObject("cards")?.let { if (cards?.take(store, it, req.cardsSent, hub()) == true) more = true }
         val theirs = answer.optJSONArray("events") ?: JSONArray()
         val incoming = List(theirs.length()) { theirs.getJSONObject(it) }
         val ours = byKey(store.cards().map { it.id to keyOf(it) })

@@ -183,4 +183,26 @@ class CardSyncTest {
         assertTrue(tab.peer.sync())
         assertEquals(1, pcStore.cards().size)
     }
+
+    @Test fun readingContextsFromEveryDeviceAddUpOnEveryDevice() {
+        val hubStore = store("hub")
+        lateinit var h: HubServer
+        h = HubServer(HubStore(File(dir, "hub.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> h.allow(d) },
+            cards = CardHub({ hubStore }, { File(dir, "hub-media") })).also { it.start(); servers += it }
+        val tab = device("Tab", h); val pc = device("Laptop", h)
+        val c = tab.store.mine("本", "ほん")
+        tab.store.addContext(c.id, "Vol title", "3", 12, "本を読む", "/data/x/contexts/page12.webp")
+        tab.store.addContext(c.id, "Vol title", "3", 40, "本がある", null)
+        File(tab.media, "page12.webp").writeText("PAGE")
+        assertTrue(tab.peer.pair() is PeerSync.PairState.Paired); assertTrue(pc.peer.pair() is PeerSync.PairState.Paired)
+        assertTrue(tab.peer.sync()); assertTrue(pc.peer.sync())
+        val there = pc.store.cards().single()
+        assertEquals(listOf(12, 40), pc.store.contexts(there.id).mapNotNull { it.page }.sorted())
+        assertEquals("PAGE", File(pc.media, "page12.webp").readText())
+        pc.store.addContext(there.id, "Other", "1", 5, "本だ", null)
+        assertTrue(pc.peer.sync()); assertTrue(tab.peer.sync())
+        assertEquals(listOf(5, 12, 40), tab.store.contexts(c.id).mapNotNull { it.page }.sorted())
+        assertTrue(pc.peer.sync())
+        assertEquals(3, pc.store.contexts(there.id).size, "no duplicates after a round trip")
+    }
 }

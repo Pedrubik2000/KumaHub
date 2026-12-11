@@ -51,10 +51,37 @@ fun Srs.history(cardId: Long): JSONArray = JSONArray(db.query("SELECT id, time, 
     JSONObject().put("id", it.long(0)).put("time", it.long(1)).put("ease", it.int(2)).put("device", it.string(3))
 })
 
-fun Srs.dropVisiting(keep: Set<String>, me: String, builtAt: Long): Int = db.tx {
+fun Srs.dropVisiting(keep: Set<String>, builtAt: Long): Int = db.tx {
     val gone = db.query("SELECT ${Srs.CARD_COLS} FROM cards c WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'cards' AND o.id = c.id) " +
-        "AND NOT EXISTS (SELECT 1 FROM revlog r WHERE r.card = c.id AND r.device = ? AND r.time >= CAST(? AS INTEGER))", arrayOf(me, builtAt)) { Srs.card(it) }
+        "AND NOT EXISTS (SELECT 1 FROM revlog r WHERE r.card = c.id AND r.time >= CAST(? AS INTEGER))", arrayOf(builtAt)) { Srs.card(it) }
         .filter { PeerSync.keyOf(it) !in keep }
     for (c in gone) db.exec("DELETE FROM cards WHERE id = ?", arrayOf(c.id))
     gone.size
 }
+
+fun Srs.touchCard(id: Long, now: Long) {
+    db.exec("UPDATE cards SET modified = MAX(modified + 1, ?) WHERE id = ?", arrayOf(now, id))
+    db.exec("INSERT OR IGNORE INTO outbox (kind, id) VALUES ('cards', ?)", arrayOf(id))
+}
+
+fun Srs.wire(c: Srs.Card): JSONObject? = CardWire.of(c)?.let { w ->
+    CardWire.json(w).put("contexts", JSONArray(contexts(c.id).map { x ->
+        JSONObject().put("time", x.time).put("title", x.title ?: JSONObject.NULL).put("volume", x.volume ?: JSONObject.NULL)
+            .put("page", x.page ?: JSONObject.NULL).put("sentence", x.sentence ?: JSONObject.NULL)
+            .put("image", x.image?.substringAfterLast('/')?.substringAfterLast('\\')?.takeIf(CardWire::safe) ?: JSONObject.NULL)
+    }))
+}
+
+fun Srs.mergeContexts(id: Long, a: JSONArray?) {
+    if (a == null || a.length() == 0) return
+    val have = contexts(id).map { listOf(it.time, it.title, it.volume, it.page, it.sentence) }.toSet()
+    for (i in 0 until a.length()) {
+        val x = a.optJSONObject(i) ?: continue
+        fun s(k: String) = if (x.isNull(k)) null else x.optString(k)
+        val page = if (x.isNull("page")) null else x.optInt("page")
+        if (listOf(x.optLong("time"), s("title"), s("volume"), page, s("sentence")) in have) continue
+        db.exec("INSERT INTO contexts (card, time, title, volume, page, sentence, image) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            arrayOf(id, x.optLong("time"), s("title"), s("volume"), page, s("sentence"), s("image")?.takeIf(CardWire::safe)))
+    }
+}
+
