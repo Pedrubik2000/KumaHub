@@ -36,6 +36,30 @@ class HubRoutesTest {
         assertEquals(404, PeerSync.open(hub.at(), "/nope", "Tab", "s1").responseCode)
     }
 
+    @Test fun hachidoriRelayForwardsTheBodyToThePcAppAndSignsItsAnswer() {
+        val pc = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0)
+        pc.createContext("/hd/call") { x ->
+            val got = x.requestBody.readBytes()
+            val out = if (JSONObject(String(got)).getString("fn") == "hdw_lookup") "{\"echo\":${String(got)}}".toByteArray() else "nope".toByteArray()
+            x.sendResponseHeaders(if (out.size == 4) 403 else 200, out.size.toLong()); x.responseBody.use { it.write(out) }
+        }
+        pc.start()
+        try {
+            val hub = server("Hub").apply { store.addPeer("Tab", "s1"); relayHachidori(pc.address.port) }
+            val call = "{\"fn\":\"hdw_lookup\",\"args\":[\"食べた\"]}".toByteArray()
+            assertEquals(403, PeerSync.open(hub.at(), "/hd/call", "Tab", "wrong", call).responseCode)
+            val ok = PeerSync.open(hub.at(), "/hd/call", "Tab", "s1", call)
+            assertEquals(200, ok.responseCode)
+            val body = ok.inputStream.readBytes()
+            assertEquals("食べた", JSONObject(String(body)).getJSONObject("echo").getJSONArray("args").getString(0))
+            assertTrue(PeerSync.verify("s1", body, ok.getHeaderField("X-Sig")))
+            assertEquals(403, PeerSync.open(hub.at(), "/hd/call", "Tab", "s1", "{\"fn\":\"hdw_import\"}".toByteArray()).responseCode)
+            assertEquals(404, PeerSync.open(hub.at(), "/hd/state", "Tab", "s1", ByteArray(0)).responseCode)
+        } finally { pc.stop(0) }
+        val dead = server("Dead").apply { store.addPeer("Tab", "s1"); relayHachidori(1) }
+        assertEquals(502, PeerSync.open(dead.at(), "/hd/call", "Tab", "s1", "{}".toByteArray()).responseCode)
+    }
+
     @Test fun aSignedCallTellsWhereThePeerIsAndTheStoreKeepsIt() {
         var from = ""
         val hub = server("Hub").apply { store.addPeer("Tab", "s1"); route("/where") { c -> from = c.from; HubServer.Reply(200, ByteArray(0)) } }
