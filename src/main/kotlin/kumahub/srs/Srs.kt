@@ -138,7 +138,7 @@ class Srs(val db: SqlDb, private val device: String) {
 
     fun addContext(card: Long, title: String?, volume: String?, page: Int?, sentence: String?, image: String?, now: Long = System.currentTimeMillis()): Long =
         db.tx {
-            insert("contexts", mapOf("card" to card, "time" to now, "title" to title, "volume" to volume, "page" to page, "sentence" to sentence, "image" to image)); touchCard(card, now)
+            insert("contexts", mapOf("card" to card, "time" to now, "title" to title, "volume" to volume, "page" to page, "sentence" to sentence, "image" to image)); touchCard(card)
             db.query("SELECT last_insert_rowid()") { it.long(0) }.first()
         }
 

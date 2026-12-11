@@ -5,6 +5,7 @@ import kumahub.srs.ReviewLimits
 import kumahub.srs.Srs
 import kumahub.srs.history
 import kumahub.srs.mergeContexts
+import kumahub.srs.touchCard
 import kumahub.srs.wire
 import kumahub.srs.queue
 import kumahub.srs.cardByKey
@@ -42,7 +43,7 @@ class CardHub(private val srs: () -> Srs, private val mediaDir: () -> File, priv
                     val o = up.getJSONObject(i)
                     val mine = store.putCard(w, relay = true)
                     val card = store.cardByKey(w.key, w.word)
-                    card?.let { store.mergeContexts(it.id, o.optJSONArray("contexts")) }
+                    card?.let { if (store.mergeContexts(it.id, o.optJSONArray("contexts"), media) > 0 && mine == null) store.touchCard(it.id) }
                     if (mine == null) card?.let(store::wire)?.let(back::put)
                     ok.put(w.key)
                     CardWire.media(o).filterNot { File(media, it).isFile }.forEach(need::add)

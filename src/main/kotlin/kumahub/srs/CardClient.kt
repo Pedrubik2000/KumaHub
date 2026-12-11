@@ -68,7 +68,7 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
                 val w = down.optJSONObject(i)?.let(CardWire::read) ?: continue
                 runCatching {
                     val id = store.putCard(w, tieWins = true) ?: store.cardByKey(w.key, w.word)?.id
-                    id?.let { store.mergeContexts(it, down.optJSONObject(i).optJSONArray("contexts")) }
+                    id?.let { if (store.mergeContexts(it, down.optJSONObject(i).optJSONArray("contexts"), mediaDir()) > 0) store.touchCard(it, outbox = false) }
                     names += CardWire.media(down.optJSONObject(i))
                     val past = down.optJSONObject(i).optJSONArray("history")
                     if (id != null && past != null) store.take(List(past.length()) { past.getJSONObject(it) to id })

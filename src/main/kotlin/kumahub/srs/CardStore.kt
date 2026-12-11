@@ -59,9 +59,9 @@ fun Srs.dropVisiting(keep: Set<String>, builtAt: Long): Int = db.tx {
     gone.size
 }
 
-fun Srs.touchCard(id: Long, now: Long) {
-    db.exec("UPDATE cards SET modified = MAX(modified + 1, ?) WHERE id = ?", arrayOf(now, id))
-    db.exec("INSERT OR IGNORE INTO outbox (kind, id) VALUES ('cards', ?)", arrayOf(id))
+fun Srs.touchCard(id: Long, outbox: Boolean = true) {
+    db.exec("INSERT OR REPLACE INTO hub_rev (card, rev) VALUES (?, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev))", arrayOf(id))
+    if (outbox) db.exec("INSERT OR IGNORE INTO outbox (kind, id) VALUES ('cards', ?)", arrayOf(id))
 }
 
 fun Srs.wire(c: Srs.Card): JSONObject? = CardWire.of(c)?.let { w ->
@@ -72,8 +72,9 @@ fun Srs.wire(c: Srs.Card): JSONObject? = CardWire.of(c)?.let { w ->
     }))
 }
 
-fun Srs.mergeContexts(id: Long, a: JSONArray?) {
-    if (a == null || a.length() == 0) return
+fun Srs.mergeContexts(id: Long, a: JSONArray?, mediaDir: java.io.File?): Int {
+    if (a == null || a.length() == 0) return 0
+    var added = 0
     val have = contexts(id).map { listOf(it.time, it.title, it.volume, it.page, it.sentence) }.toSet()
     for (i in 0 until a.length()) {
         val x = a.optJSONObject(i) ?: continue
@@ -81,7 +82,9 @@ fun Srs.mergeContexts(id: Long, a: JSONArray?) {
         val page = if (x.isNull("page")) null else x.optInt("page")
         if (listOf(x.optLong("time"), s("title"), s("volume"), page, s("sentence")) in have) continue
         db.exec("INSERT INTO contexts (card, time, title, volume, page, sentence, image) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            arrayOf(id, x.optLong("time"), s("title"), s("volume"), page, s("sentence"), s("image")?.takeIf(CardWire::safe)))
+            arrayOf(id, x.optLong("time"), s("title"), s("volume"), page, s("sentence"), s("image")?.takeIf(CardWire::safe)?.let { n -> mediaDir?.let { java.io.File(it, n).path } ?: n }))
+        added++
     }
+    return added
 }
 

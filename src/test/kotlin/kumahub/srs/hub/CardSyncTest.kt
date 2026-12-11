@@ -204,5 +204,14 @@ class CardSyncTest {
         assertEquals(listOf(5, 12, 40), tab.store.contexts(c.id).mapNotNull { it.page }.sorted())
         assertTrue(pc.peer.sync())
         assertEquals(3, pc.store.contexts(there.id).size, "no duplicates after a round trip")
+        assertEquals(File(pc.media, "page12.webp").path, pc.store.contexts(there.id).first { it.page == 12 }.image)
+        val now = pc.store.cards().single()
+        pc.store.updateCard(now.id, now.word, now.sentence, "PC meaning", now.fields, now.tags, now = now.modified + 60_000)
+        assertTrue(pc.peer.sync())
+        tab.store.addContext(c.id, "Late", "2", 77, "後で", null)
+        assertTrue(tab.peer.sync()); assertTrue(pc.peer.sync())
+        assertEquals("PC meaning", tab.store.cards().single().meaning, "a new context is not an edit")
+        assertEquals("PC meaning", pc.store.cards().single().meaning)
+        assertEquals(listOf(5, 12, 40, 77), pc.store.contexts(there.id).mapNotNull { it.page }.sorted())
     }
 }
