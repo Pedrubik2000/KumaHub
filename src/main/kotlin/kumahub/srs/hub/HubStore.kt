@@ -200,11 +200,12 @@ class HubStore(
 
     private fun settings(mine: JSONObject, theirs: JSONObject): Pair<JSONObject, Boolean> {
         val out = copy(mine); var dirty = false
+        fun filled(o: JSONObject) = when (val v = o.opt("v")) { null, JSONObject.NULL, "" -> false; is JSONArray -> v.length() > 0; is JSONObject -> v.length() > 0; else -> true }
         for (k in theirs.keys()) {
             val b = theirs.optJSONObject(k)?.takeIf { it.has("v") && it.opt("t") is Number } ?: continue
             val a = out.optJSONObject(k)
             val t = b.getLong("t"); val by = b.optString("by")
-            if (a == null || t > a.optLong("t") || (t == a.optLong("t") && by > a.optString("by"))) {
+            if (a == null || t > a.optLong("t") || (t == a.optLong("t") && compareValuesBy(b, a, ::filled, { it.optString("by") }) > 0)) {
                 out.put(k, JSONObject().put("v", b.get("v")).put("t", t).put("by", by)); dirty = true
             }
         }

@@ -38,6 +38,18 @@ class HubMergeVersionsTest {
         assertEquals(false, out.has("bad"))
         assertEquals(out.toString(), HubStore(File(dir, "s.json"), "hub", person = "me").merge(req()).getJSONObject("settings").toString())
     }
+    @Test fun onATieABlankNeverBeatsARealValue() {
+        val store = HubStore(File(dir, "s.json"), "hub", person = "me")
+        fun s(json: String) = store.merge(req("settings" to JSONObject(json))).getJSONObject("settings")
+        s("""{"a":{"v":"tok","t":-1,"by":"aa"},"b":{"v":"","t":-1,"by":"zz"},"c":{"v":"x","t":3,"by":"aa"}}""")
+        val out = s("""{"a":{"v":"","t":-1,"by":"zz"},"b":{"v":"tok","t":-1,"by":"aa"},"c":{"v":[],"t":3,"by":"zz"},"d":{"v":null,"t":-1,"by":"zz"}}""")
+        assertEquals("tok", out.getJSONObject("a").get("v"))
+        assertEquals("tok", out.getJSONObject("b").get("v"))
+        assertEquals("x", out.getJSONObject("c").get("v"))
+        assertEquals(JSONObject.NULL, out.getJSONObject("d").get("v"))
+        assertEquals("tok", s("""{"a":{"v":"tok2","t":-1,"by":"a"}}""").getJSONObject("a").get("v"))
+        assertEquals("tok3", s("""{"a":{"v":"tok3","t":-1,"by":"zzz"}}""").getJSONObject("a").get("v"))
+    }
     @Test fun carded() = check("carded", setOf("c:d1"), req("carded" to JSONObject("""{"d1":{"made":5,"n":1}}""")),
         req("carded" to JSONObject("""{"d1":{"made":6,"n":1}}""")))
     @Test fun fsrsAndDevicesBumpNothing() = check("other", emptySet(),
