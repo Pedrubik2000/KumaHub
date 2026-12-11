@@ -84,6 +84,17 @@ class HubHardeningTest {
         assertEquals(403, status(h, "POST /sync HTTP/1.1\r\nX-Device: stranger\r\nContent-Length: 50000000\r\n\r\n"))
     }
 
+    @Test fun anUnknownDeviceSendingABigSyncStillReadsNotPaired() {
+        val h = hub()
+        val c = java.net.URL("http://127.0.0.1:${h.localPort}/sync").openConnection() as java.net.HttpURLConnection
+        c.requestMethod = "POST"; c.doOutput = true; c.readTimeout = 10_000
+        val body = ByteArray(8 shl 20)
+        c.setFixedLengthStreamingMode(body.size); c.setRequestProperty("X-Device", "stranger")
+        c.outputStream.use { it.write(body) }
+        assertEquals(403, c.responseCode)
+        assertTrue(String(c.errorStream.readBytes()).startsWith("Not paired"))
+    }
+
     @Test fun aSlowClientIsDroppedAtTheDeadline() {
         val h = hub(deadlineMs = 600)
         val t0 = System.nanoTime()

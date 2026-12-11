@@ -126,6 +126,7 @@ class HubServer(
         var deadline = System.nanoTime() + deadlineMs * 1_000_000
         var bodyRead = false
         var range: String? = null
+        var drain = 256 * 1024L
         val input = c.getInputStream().buffered()
         val a = try {
             val path = line(input, deadline).split(" ").getOrNull(1) ?: ""
@@ -140,7 +141,7 @@ class HubServer(
             val gated = gate(path)
             val routed = routes.containsKey(path.substringBefore('?'))
             val length = headers["content-length"]?.toLongOrNull() ?: 0L
-            if (length in 1..MAX_BODY) deadline += (length shr 20) * perMiBMs * 1_000_000
+            if (length in 1..MAX_BODY) { deadline += (length shr 20) * perMiBMs * 1_000_000; drain = length }
             when {
                 gated != null -> gated
                 length < 0 -> Reply(400, ByteArray(0))
@@ -174,10 +175,10 @@ class HubServer(
         out.flush()
         if (!bodyRead) runCatching {
             c.shutdownOutput()
-            val end = System.nanoTime() + DRAIN_MS * 1_000_000
-            val buf = ByteArray(4096)
-            var total = 0
-            while (total < 256 * 1024) {
+            val end = System.nanoTime() + (DRAIN_MS + (drain shr 20) * perMiBMs) * 1_000_000
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (total < drain) {
                 val left = (end - System.nanoTime()) / 1_000_000
                 if (left <= 0) break
                 c.soTimeout = left.toInt()
