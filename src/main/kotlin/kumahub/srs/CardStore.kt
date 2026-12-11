@@ -7,8 +7,10 @@ fun Srs.outboxCards(): List<Srs.Card> =
     db.query("SELECT ${Srs.CARD_COLS} FROM cards WHERE id IN (SELECT id FROM outbox WHERE kind = 'cards') ORDER BY id") { Srs.card(it) }
 
 fun Srs.sentCards(sent: Map<Long, Long>) = db.tx {
-    for ((id, modified) in sent) db.exec("DELETE FROM outbox WHERE kind = 'cards' AND id = ? AND ? = (SELECT modified FROM cards WHERE id = ?)", arrayOf(id, modified, id))
+    for ((id, rev) in sent) db.exec("DELETE FROM outbox WHERE kind = 'cards' AND id = ? AND CAST(? AS INTEGER) = (SELECT rev FROM hub_rev WHERE card = ?)", arrayOf(id, rev, id))
 }
+
+fun Srs.revOf(id: Long): Long = db.query("SELECT rev FROM hub_rev WHERE card = ?", arrayOf(id)) { it.long(0) }.firstOrNull() ?: 0L
 
 fun Srs.changedSince(rev: Long, upto: Long, limit: Int): List<Pair<Srs.Card, Long>> = db.query(
     "SELECT ${Srs.CARD_COLS.split(", ").joinToString { "c.$it" }}, h.rev FROM hub_rev h JOIN cards c ON c.id = h.card WHERE h.rev > ? AND h.rev <= ? ORDER BY h.rev LIMIT $limit",
