@@ -59,7 +59,7 @@ class HubServer(
 
     class Reply(val status: Int, val body: ByteArray, val sig: String? = null, val file: File? = null)
 
-    class Call(val device: String, val path: String, val query: Map<String, String>, val body: ByteArray)
+    class Call(val device: String, val path: String, val query: Map<String, String>, val body: ByteArray, val from: String = "")
 
     private val routes = ConcurrentHashMap<String, (Call) -> Reply>()
 
@@ -159,8 +159,8 @@ class HubServer(
                         bodyRead = true
                         return body
                     }
-                    if (routed) routeAnswer(path, headers["x-device"], headers["x-sig"], body() ?: return)
-                    else synchronized(serial) { deadline = System.nanoTime() + deadlineMs * 1_000_000 + (length shr 20) * perMiBMs * 1_000_000; answer(path, headers["x-device"], headers["x-sig"], body() ?: return) }
+                    if (routed) routeAnswer(path, headers["x-device"], headers["x-sig"], body() ?: return, c.inetAddress.hostAddress)
+                    else synchronized(serial) { deadline = System.nanoTime() + deadlineMs * 1_000_000 + (length shr 20) * perMiBMs * 1_000_000; answer(path, headers["x-device"], headers["x-sig"], body() ?: return, c.inetAddress.hostAddress) }
                 }
             }
         } catch (e: HttpError) { Reply(e.status, ByteArray(0)) }
@@ -184,16 +184,17 @@ class HubServer(
         }
     }
 
-    private fun routeAnswer(path: String, device: String?, sig: String?, body: ByteArray): Reply {
+    private fun routeAnswer(path: String, device: String?, sig: String?, body: ByteArray, from: String): Reply {
         val secrets = store.secretsOf(device)
         val secret = secrets.firstOrNull { PeerSync.verify(it, PeerSync.routeBytes(path, body), sig) }
             ?: return Reply(403, tr(if (secrets.isEmpty()) NOT_PAIRED else WRONG_SIG).toByteArray())
+        store.seen(device!!, from)
         val bare = path.substringBefore('?')
         val query = runCatching {
             path.substringAfter('?', "").split('&').filter { it.isNotEmpty() }
                 .associate { URLDecoder.decode(it.substringBefore('='), "UTF-8") to URLDecoder.decode(it.substringAfter('=', ""), "UTF-8") }
         }.getOrNull() ?: return Reply(400, ByteArray(0))
-        val r =runCatching { routes.getValue(bare)(Call(device!!, bare, query, body)) }.getOrElse { Reply(422, (it.message ?: it.toString()).toByteArray()) }
+        val r =runCatching { routes.getValue(bare)(Call(device, bare, query, body, from)) }.getOrElse { Reply(422, (it.message ?: it.toString()).toByteArray()) }
         return if (r.file != null) r else Reply(r.status, r.body, PeerSync.sign(secret, r.body))
     }
 
@@ -245,7 +246,7 @@ class HubServer(
         return b.toString(Charsets.UTF_8)
     }
 
-    private fun answer(path: String, device: String?, sig: String?, body: ByteArray): Reply = when (path) {
+    private fun answer(path: String, device: String?, sig: String?, body: ByteArray, from: String): Reply = when (path) {
         "/pair" -> JSONObject(String(body, Charsets.UTF_8)).let { pair(it.getString("device"), it.getString("secret"), it.optString("pub")) }
         "/sync" -> {
             val secrets = store.secretsOf(device)
@@ -254,6 +255,7 @@ class HubServer(
                 secrets.isEmpty() -> Reply(403, tr(NOT_PAIRED).toByteArray())
                 secret == null -> Reply(403, tr(WRONG_SIG).toByteArray())
                 else -> runCatching {
+                    store.seen(device!!, from)
                     val t0 = System.nanoTime()
                     val req = JSONObject(String(body, Charsets.UTF_8))
                     val t1 = System.nanoTime()
@@ -262,7 +264,7 @@ class HubServer(
                     val out = merged.toString().toByteArray(Charsets.UTF_8)
                     if (!partsLogged) { partsLogged = true; log("hub: answer parts KB · " + merged.keys().asSequence().map { k -> k to merged.opt(k).toString().length / 1024 }.sortedByDescending { it.second }.joinToString { (k, kb) -> "$k $kb" }) }
                     val t3 = System.nanoTime()
-                    store.confirm(device!!, secret)
+                    store.confirm(device, secret)
                     fun ms(a: Long, b: Long) = (b - a) / 1_000_000
                     log("hub: synced $device · ${body.size / 1024} KB in, ${out.size / 1024} KB out · parse ${ms(t0, t1)}, merge ${ms(t1, t2)}, write ${ms(t2, t3)} ms")
                     Reply(200, out, PeerSync.sign(secret, out))

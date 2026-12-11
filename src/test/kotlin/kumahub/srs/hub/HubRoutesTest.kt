@@ -36,6 +36,19 @@ class HubRoutesTest {
         assertEquals(404, PeerSync.open(hub.at(), "/nope", "Tab", "s1").responseCode)
     }
 
+    @Test fun aSignedCallTellsWhereThePeerIsAndTheStoreKeepsIt() {
+        var from = ""
+        val hub = server("Hub").apply { store.addPeer("Tab", "s1"); route("/where") { c -> from = c.from; HubServer.Reply(200, ByteArray(0)) } }
+        assertEquals(403, PeerSync.open(hub.at(), "/where", "Tab", "wrong").responseCode)
+        assertEquals(null, hub.store.addressOf("Tab"))
+        assertEquals(200, PeerSync.open(hub.at(), "/where", "Tab", "s1").responseCode)
+        assertEquals("127.0.0.1", from)
+        assertEquals("127.0.0.1", hub.store.addressOf("Tab"))
+        assertEquals("127.0.0.1", HubStore(File(dir, "Hub.json"), "Hub", person = "me", app = "kumahon").addressOf("Tab"))
+        hub.store.removePeer("Tab")
+        assertEquals(null, hub.store.addressOf("Tab"))
+    }
+
     @Test fun filesStreamWholeOrFromARange() {
         val data = ByteArray(300_000) { (it % 251).toByte() }
         val f = File(dir, "vol.cbz").apply { writeBytes(data) }
