@@ -1,17 +1,20 @@
 package kumahub.srs.hub
 
+import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
 const val HACHIDORI_PC_PORT = 8772
-val HACHIDORI_OPS = listOf("call", "media", "state")
 
 fun HubServer.relayHachidori(port: Int = HACHIDORI_PC_PORT, timeoutMs: Int = 30_000) {
-    for (op in HACHIDORI_OPS) route("/hd/$op") { c ->
-        val u = URL("http://127.0.0.1:$port/hd/$op").openConnection() as HttpURLConnection
-        u.connectTimeout = 2_000; u.readTimeout = timeoutMs; u.requestMethod = "POST"; u.doOutput = true
+    fun post(op: String, body: ByteArray): HttpURLConnection =
+        (URL("http://127.0.0.1:$port/hd/$op").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 2_000; readTimeout = timeoutMs; requestMethod = "POST"; doOutput = true
+            outputStream.use { it.write(body) }
+        }
+    route("/hd/call") { c ->
+        val u = try { post("call", c.body) } catch (e: java.io.IOException) { return@route HubServer.Reply(502, "PC app not answering on $port".toByteArray()) }
         try {
-            u.outputStream.use { it.write(c.body) }
             val code = u.responseCode
             val bytes = (if (code < 400) u.inputStream else u.errorStream)?.use { s ->
                 s.readNBytes(HubServer.MAX_BODY + 1).also { if (it.size > HubServer.MAX_BODY) return@route HubServer.Reply(502, "PC answer too large".toByteArray()) }
@@ -20,5 +23,12 @@ fun HubServer.relayHachidori(port: Int = HACHIDORI_PC_PORT, timeoutMs: Int = 30_
         } catch (e: java.io.IOException) {
             HubServer.Reply(502, "PC app not answering on $port".toByteArray())
         } finally { u.disconnect() }
+    }
+    route("/hd/stream") { c ->
+        HubServer.Reply(200, ByteArray(0), open = { _ ->
+            val u = post("stream", c.body)
+            val code = u.responseCode
+            HubServer.Upstream(code, if (code < 400) u.contentLengthLong else 0, null, if (code < 400) u.inputStream else ByteArrayInputStream(ByteArray(0)))
+        })
     }
 }

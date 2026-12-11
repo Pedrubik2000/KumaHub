@@ -43,9 +43,14 @@ class HubRoutesTest {
             val out = if (JSONObject(String(got)).getString("fn") == "hdw_lookup") "{\"echo\":${String(got)}}".toByteArray() else "nope".toByteArray()
             x.sendResponseHeaders(if (out.size == 4) 403 else 200, out.size.toLong()); x.responseBody.use { it.write(out) }
         }
+        pc.createContext("/hd/stream") { x ->
+            val ok = String(x.requestBody.readBytes()).contains("path")
+            x.sendResponseHeaders(if (ok) 200 else 404, if (ok) 3 else -1); x.responseBody.use { if (ok) it.write("abc".toByteArray()) }
+        }
         pc.start()
         try {
             val hub = server("Hub").apply { store.addPeer("Tab", "s1"); relayHachidori(pc.address.port) }
+            assertEquals("abc", String(PeerSync.open(hub.at(), "/hd/stream", "Tab", "s1", "{\"path\":\"/dicts/x\"}".toByteArray()).inputStream.readBytes()))
             val call = "{\"fn\":\"hdw_lookup\",\"args\":[\"食べた\"]}".toByteArray()
             assertEquals(403, PeerSync.open(hub.at(), "/hd/call", "Tab", "wrong", call).responseCode)
             val ok = PeerSync.open(hub.at(), "/hd/call", "Tab", "s1", call)
@@ -54,7 +59,7 @@ class HubRoutesTest {
             assertEquals("食べた", JSONObject(String(body)).getJSONObject("echo").getJSONArray("args").getString(0))
             assertTrue(PeerSync.verify("s1", body, ok.getHeaderField("X-Sig")))
             assertEquals(403, PeerSync.open(hub.at(), "/hd/call", "Tab", "s1", "{\"fn\":\"hdw_import\"}".toByteArray()).responseCode)
-            assertEquals(404, PeerSync.open(hub.at(), "/hd/state", "Tab", "s1", ByteArray(0)).responseCode)
+            assertEquals(404, PeerSync.open(hub.at(), "/hd/stream", "Tab", "s1", "{}".toByteArray()).responseCode)
         } finally { pc.stop(0) }
         val dead = server("Dead").apply { store.addPeer("Tab", "s1"); relayHachidori(1) }
         assertEquals(502, PeerSync.open(dead.at(), "/hd/call", "Tab", "s1", "{}".toByteArray()).responseCode)
