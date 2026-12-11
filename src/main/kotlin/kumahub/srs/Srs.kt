@@ -424,10 +424,10 @@ class Srs(val db: SqlDb, private val device: String) {
             "CREATE TABLE IF NOT EXISTS jiten_pending (entry TEXT PRIMARY KEY)",
             "CREATE TABLE IF NOT EXISTS carded_devices (device TEXT PRIMARY KEY, made INTEGER NOT NULL, body TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS my_marks (word TEXT PRIMARY KEY, known INTEGER NOT NULL, time INTEGER NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS hub_rev (card INTEGER PRIMARY KEY, rev INTEGER NOT NULL, by TEXT)",
+            "CREATE TABLE IF NOT EXISTS hub_rev (card INTEGER PRIMARY KEY, rev INTEGER NOT NULL)",
             "CREATE INDEX IF NOT EXISTS hub_rev_rev ON hub_rev(rev)",
-            "CREATE TRIGGER IF NOT EXISTS hub_rev_ins AFTER INSERT ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev, by) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev), NULL); END",
-            "CREATE TRIGGER IF NOT EXISTS hub_rev_upd AFTER UPDATE OF word, sentence, meaning, fields, tags, modified ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev, by) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev), NULL); END",
+            "CREATE TRIGGER IF NOT EXISTS hub_rev_ins AFTER INSERT ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev)); END",
+            "CREATE TRIGGER IF NOT EXISTS hub_rev_upd AFTER UPDATE OF word, sentence, meaning, fields, tags, modified ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev)); END",
             "INSERT OR IGNORE INTO hub_rev (card, rev) SELECT id, 1 FROM cards",
         )
 

@@ -1,0 +1,81 @@
+package kumahub.srs
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+class CardClient(private val prefs: PeerPrefs, private val media: File, private val log: (String) -> Unit) {
+    companion object {
+        const val CARDS_REV = "cards_rev"
+        const val CARDS_HUB = "cards_hub"
+        const val CARDS_UP = 300
+        const val MEDIA_UP = "media_up"
+        const val MEDIA_DOWN = "media_down"
+    }
+
+    private fun db(hub: String): String? = prefs.get(CARDS_HUB)?.takeIf { it.substringBefore('|') == hub }?.substringAfter('|')
+
+    private fun rev(hub: String): Long = prefs.get(CARDS_REV)?.toLongOrNull()?.takeIf { db(hub) != null } ?: 0L
+
+    fun request(store: Srs, hub: String): Pair<JSONObject, Map<String, Pair<Long, Long>>> {
+        val sent = LinkedHashMap<String, Pair<Long, Long>>()
+        val up = JSONArray()
+        for (c in store.outboxCards()) {
+            if (sent.size >= CARDS_UP) break
+            val w = CardWire.of(c) ?: continue
+            if (sent.putIfAbsent(w.key, c.id to c.modified) == null) up.put(CardWire.json(w))
+        }
+        return JSONObject().put("since", rev(hub)).put("db", db(hub) ?: "").put("up", up) to sent
+    }
+
+    private fun wanted(k: String): LinkedHashSet<String> =
+        prefs.get(k)?.let { runCatching { JSONArray(it) }.getOrNull() }?.let { a -> (0 until a.length()).mapTo(LinkedHashSet()) { a.getString(it) } } ?: LinkedHashSet()
+
+    private fun wanted(k: String, names: Set<String>) = prefs.put(k, if (names.isEmpty()) null else JSONArray(names.take(5000)).toString())
+
+    fun take(store: Srs, c: JSONObject, sent: Map<String, Pair<Long, Long>>, hub: String): Boolean {
+        val ok = c.optJSONArray("ok")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
+        store.sentCards(ok.mapNotNull { sent[it] }.toMap())
+        val down = c.optJSONArray("down") ?: JSONArray()
+        val names = LinkedHashSet<String>()
+        synchronized(store.mineLock) {
+            for (i in 0 until down.length()) {
+                val w = down.optJSONObject(i)?.let(CardWire::read) ?: continue
+                runCatching { store.putCard(w, tieWins = true); names += CardWire.media(w.fields) }.onFailure { log("cards: ${w.key} not taken: $it") }
+            }
+        }
+        prefs.put(CARDS_REV, c.optLong("rev").toString()); prefs.put(CARDS_HUB, "$hub|${c.optString("db")}")
+        wanted(MEDIA_UP, wanted(MEDIA_UP) + c.optJSONArray("need")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().filter(CardWire::safe))
+        wanted(MEDIA_DOWN, wanted(MEDIA_DOWN) + names.filter { !File(media, it).isFile })
+        if (down.length() > 0 || ok.isNotEmpty()) log("cards: sent ${ok.size}, took ${down.length()}")
+        return c.optBoolean("more") || sent.size >= CARDS_UP && ok.isNotEmpty()
+    }
+
+    fun move(hub: String, device: String, secret: String) {
+        val up = wanted(MEDIA_UP)
+        for (n in up.toList()) {
+            val f = File(media, n)
+            if (!f.isFile || f.length() > kumahub.srs.hub.HubServer.MAX_BODY) { up -= n; continue }
+            runCatching { PeerSync.open(hub, "/media/put?n=$n", device, secret, f.readBytes()).run { try { check(responseCode == 200) { "put $n: $responseCode" } } finally { disconnect() } } }
+                .onSuccess { up -= n }.onFailure { log("media up $n failed: $it") }
+        }
+        wanted(MEDIA_UP, up)
+        media.mkdirs()
+        val down = wanted(MEDIA_DOWN)
+        for (n in down.toList()) {
+            if (File(media, n).isFile) { down -= n; continue }
+            val tmp = File(media, ".$n.part")
+            runCatching {
+                val u = PeerSync.open(hub, "/media/get?n=$n", device, secret)
+                try {
+                    check(u.responseCode == 200) { "get $n: ${u.responseCode}" }
+                    u.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
+                    Files.move(tmp.toPath(), File(media, n).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } finally { u.disconnect(); tmp.delete() }
+            }.onSuccess { down -= n }.onFailure { log("media down $n failed: $it") }
+        }
+        wanted(MEDIA_DOWN, down)
+    }
+}

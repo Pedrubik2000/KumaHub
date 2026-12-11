@@ -98,4 +98,35 @@ class CardSyncTest {
         assertEquals("hub wins", hubStore.cards().first { it.word == "語0" }.sentence)
         assertEquals("hub wins", tab.store.cards().first { it.word == "語0" }.sentence)
     }
+
+    @Test fun aReinstalledDeviceGetsItsOwnCardsBackAndLateMediaArrivesOnALaterSync() {
+        val hubStore = store("hub")
+        val hubMedia = File(dir, "hub-media").apply { mkdirs() }
+        lateinit var h: HubServer
+        h = HubServer(HubStore(File(dir, "hub.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> h.allow(d) },
+            cards = CardHub({ hubStore }, hubMedia)).also { it.start(); servers += it }
+        val tab = device("Tab", h)
+        File(tab.media, "late.ogg").writeText("LATE")
+        tab.store.mine("鳥", "とり", ""","Sentence Audio":"[audio:late.ogg]"""")
+        assertTrue(tab.peer.pair() is PeerSync.PairState.Paired)
+        assertTrue(tab.peer.sync())
+        assertEquals("LATE", File(hubMedia, "late.ogg").readText())
+
+        hubStore.mine("魚", "さかな", ""","Image":"<img src=\"fish.jpg\">"""")
+        val pc = device("Laptop", h)
+        assertTrue(pc.peer.pair() is PeerSync.PairState.Paired)
+        assertTrue(pc.peer.sync())
+        assertFalse(File(pc.media, "fish.jpg").exists())
+        File(hubMedia, "fish.jpg").writeText("FISH")
+        assertTrue(pc.peer.sync())
+        assertEquals("FISH", File(pc.media, "fish.jpg").readText(), "a file missing on the hub is fetched once it is there")
+
+        val again = Srs(JdbcSqlDb(File(dir, "Tab2.db")).also { open += it }, "Tab")
+        val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to "Tab", PeerSync.HUB to "127.0.0.1:${h.localPort}"))
+        val fresh = PeerSync(prefs.asPrefs(), { again }, "m", media = File(dir, "Tab2-media"))
+        assertTrue(fresh.pair() is PeerSync.PairState.Paired)
+        assertTrue(fresh.sync())
+        assertEquals(listOf("魚[さかな]", "鳥[とり]"), live(again), "the same device name after a reinstall gets its own cards back")
+        assertEquals("LATE", File(dir, "Tab2-media/late.ogg").readText())
+    }
 }
