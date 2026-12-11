@@ -24,8 +24,9 @@ class PeerSync(
     private val body: (JSONObject) -> Unit = {},
     private val answered: (JSONObject) -> Unit = {},
     media: java.io.File? = null,
+    today: Boolean = false,
 ) {
-    private val cards = media?.let { CardClient(prefs, it, log) }
+    private val cards = media?.let { CardClient(prefs, it, log, today) }
     companion object {
         const val DEFAULT_HUB = "127.0.0.1:47823"
 
@@ -300,8 +301,8 @@ class PeerSync(
         do {
             more = false
             ok = syncOnce()
-            if (ok) prefs.get(SECRET)?.let { secret -> cards?.move(hub(), deviceName(), secret) }
         } while (ok && more && ++rounds < 50)
+        if (ok) prefs.get(SECRET)?.let { secret -> cards?.move(hub(), deviceName(), secret) }
         ok
     }
 

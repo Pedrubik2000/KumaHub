@@ -1,7 +1,9 @@
 package kumahub.srs.hub
 
 import kumahub.srs.CardWire
+import kumahub.srs.ReviewLimits
 import kumahub.srs.Srs
+import kumahub.srs.queue
 import kumahub.srs.cardByKey
 import kumahub.srs.cardsId
 import kumahub.srs.changedSince
@@ -13,7 +15,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-class CardHub(private val srs: () -> Srs, val media: File, private val log: (String) -> Unit = {}) {
+class CardHub(private val srs: () -> Srs, val media: File, private val log: (String) -> Unit = {}, private val limits: () -> ReviewLimits = { ReviewLimits() }) {
     companion object {
         const val PAGE = 300
         const val MAX_MEDIA = HubServer.MAX_BODY
@@ -38,6 +40,12 @@ class CardHub(private val srs: () -> Srs, val media: File, private val log: (Str
                     CardWire.media(w.fields).filterNot { File(media, it).isFile }.forEach(need::add)
                 }.onFailure { log("cards: ${w.key} from $from not stored: $it") }
             }
+        }
+        if (c.optBoolean("today")) {
+            val today = store.queue(System.currentTimeMillis(), limits()).mapNotNull(CardWire::of)
+            answer.put("cards", JSONObject().put("db", id).put("today", JSONArray(today.map(CardWire::json))).put("need", JSONArray(need)).put("ok", ok))
+            log("cards: $from (today) sent ${up.length()}, got ${today.size}")
+            return
         }
         val top = store.topRev()
         val down = store.changedSince(since, top, PAGE)
@@ -67,7 +75,7 @@ class CardHub(private val srs: () -> Srs, val media: File, private val log: (Str
                     runCatching { Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE) }
                 } finally { tmp.delete() }
             }
-            HubServer.Reply(200, ByteArray(0))
+            HubServer.Reply(if (target.isFile) 200 else 500, ByteArray(0))
         }
     }
 }

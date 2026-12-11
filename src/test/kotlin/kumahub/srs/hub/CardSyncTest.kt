@@ -129,4 +129,35 @@ class CardSyncTest {
         assertEquals(listOf("魚[さかな]", "鳥[とり]"), live(again), "the same device name after a reinstall gets its own cards back")
         assertEquals("LATE", File(dir, "Tab2-media/late.ogg").readText())
     }
+
+    @Test fun theTvGetsOnlyTodaysCardsSendsItsWorkAndKeepsNothing() {
+        val hubStore = store("hub")
+        val hubMedia = File(dir, "hub-media").apply { mkdirs() }
+        lateinit var h: HubServer
+        h = HubServer(HubStore(File(dir, "hub.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> h.allow(d) },
+            cards = CardHub({ hubStore }, hubMedia, limits = { kumahub.srs.ReviewLimits(newPerDay = 3) })).also { it.start(); servers += it }
+        val now = System.currentTimeMillis()
+        val words = (1..6).map { hubStore.addCard("新$it", "", "", null, null, null, """{"Reading":"しん","Frequency":"$it"}""", "", now = now - 100_000 + it) }
+        File(hubMedia, "tv.jpg").writeText("TV")
+        hubStore.updateCard(words[0].id, words[0].word, "", "", """{"Reading":"しん","Frequency":"1","Image":"<img src=\"tv.jpg\">"}""", "")
+        val tvStore = store("TV")
+        val tvMedia = File(dir, "TV-media")
+        val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to "TV", PeerSync.HUB to "127.0.0.1:${h.localPort}"))
+        val tv = PeerSync(prefs.asPrefs(), { tvStore }, "m", media = tvMedia, today = true)
+        assertTrue(tv.pair() is PeerSync.PairState.Paired)
+        assertTrue(tv.sync(), tv.status())
+        assertEquals(listOf("新1", "新2", "新3"), live(tvStore))
+        assertEquals("TV", File(tvMedia, "tv.jpg").readText())
+
+        val done = tvStore.cards().first { it.word == "新1" }
+        tvStore.rate(done.id, 3)
+        tvStore.mine("猿", "さる")
+        assertTrue(tv.sync())
+        assertTrue(live(hubStore).contains("猿[さる]"), "a card mined on the TV reaches the hub")
+        assertFalse(live(tvStore).contains("猿[さる]"), "and leaves the TV once the hub has it")
+        val hubCard = hubStore.cards().first { it.word == "新1" }
+        hubStore.rate(hubCard.id, 3)
+        assertTrue(tv.sync())
+        assertEquals(listOf("新2", "新3"), live(tvStore), "a card reviewed and sent is dropped; today's limit is shared")
+    }
 }

@@ -33,11 +33,21 @@ fun Srs.putCard(w: CardWire.Wire, tieWins: Boolean = false): Long? = db.tx {
                 arrayOf(id, id, Srs.LANG, w.word, w.sentence, w.meaning, w.fields, w.tags, w.show, w.episode, w.scene, w.created, w.modified))
             id
         }
-        w.modified > mine.modified || tieWins && w.modified == mine.modified && CardWire.of(mine) != w -> {
+        w.modified > mine.modified || tieWins && w.modified == mine.modified && CardWire.of(mine)?.copy(created = w.created) != w -> {
             db.exec("UPDATE cards SET word = ?, sentence = ?, meaning = ?, fields = ?, tags = ?, show = ?, episode = ?, scene = ?, modified = ? WHERE id = ?",
                 arrayOf(w.word, w.sentence, w.meaning, w.fields, w.tags, w.show, w.episode, w.scene, w.modified, mine.id))
             mine.id
         }
         else -> null
     }
+}
+
+fun Srs.topRevlog(): Long = db.query("SELECT IFNULL(MAX(id), 0) FROM revlog") { it.long(0) }.first()
+
+fun Srs.dropVisiting(keep: Set<String>, reviewedUpto: Long): Int = db.tx {
+    val gone = db.query("SELECT ${Srs.CARD_COLS} FROM cards c WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'cards' AND o.id = c.id) " +
+        "AND IFNULL((SELECT MAX(id) FROM revlog r WHERE r.card = c.id), 0) <= CAST(? AS INTEGER)", arrayOf(reviewedUpto)) { Srs.card(it) }
+        .filter { PeerSync.keyOf(it) !in keep }
+    for (c in gone) db.exec("DELETE FROM cards WHERE id = ?", arrayOf(c.id))
+    gone.size
 }

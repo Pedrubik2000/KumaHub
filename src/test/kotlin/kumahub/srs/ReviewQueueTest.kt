@@ -12,7 +12,23 @@ class ReviewQueueTest {
     private val open = mutableListOf<SqlDb>()
     @AfterEach fun closeAll() { open.forEach { it.close() } }
 
-    private fun store() = Srs(JdbcSqlDb(File(dir, "q.db")).also { open += it }, "Tab")
+    private class AsAndroid(val d: SqlDb) : SqlDb by d {
+        private fun text(a: Array<Any?>) = Array<Any?>(a.size) { a[it]?.toString() }
+        override fun exec(sql: String, args: Array<Any?>) = d.exec(sql, text(args))
+        override fun <T> query(sql: String, args: Array<Any?>, row: (SqlRow) -> T): List<T> = d.query(sql, text(args), row)
+    }
+
+    private var android = false
+
+    private fun store() = Srs(JdbcSqlDb(File(dir, "q.db")).also { open += it }.let { if (android) AsAndroid(it) else it }, "Tab")
+
+    @Test fun countsAndLeechesAlsoWorkWhenEveryArgumentIsText() {
+        android = true
+        theDailyCountIsSharedWithOtherDevicesReviews()
+        open.forEach { it.close() }; open.clear()
+        File(dir, "q.db").delete()
+        eightLapsesMakeALeechThatNoLongerShows()
+    }
 
     private val noon = Srs.nextDay(1_765_000_000_000L) - Srs.DAY + 8 * 3_600_000L
 

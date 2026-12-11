@@ -31,7 +31,8 @@ private const val LIVE = "(' ' || c.tags || ' ') NOT LIKE '% ${Srs.DELETED} %' A
 fun Srs.dayCounts(now: Long, limits: ReviewLimits): DayCounts {
     val start = Srs.nextDay(now) - Srs.DAY
     val (newDone, reviewsDone) = db.query(
-        "SELECT IFNULL(SUM(first >= ?), 0), IFNULL(SUM(first < ? AND last >= ?), 0) FROM (SELECT MIN(time) AS first, MAX(time) AS last FROM revlog WHERE rating > 0 GROUP BY card)",
+        "SELECT IFNULL(SUM(first >= CAST(? AS INTEGER)), 0), IFNULL(SUM(first < CAST(? AS INTEGER)), 0) FROM (SELECT MIN(time) AS first FROM revlog WHERE rating > 0 " +
+            "AND card IN (SELECT card FROM revlog WHERE time >= CAST(? AS INTEGER) AND rating > 0) GROUP BY card)",
         arrayOf(start, start, start)) { it.int(0) to it.int(1) }.first()
     return DayCounts(newDone, reviewsDone, (limits.newPerDay - newDone).coerceAtLeast(0), (limits.maxPerDay - reviewsDone).coerceAtLeast(0))
 }
@@ -39,7 +40,7 @@ fun Srs.dayCounts(now: Long, limits: ReviewLimits): DayCounts {
 fun Srs.markLeeches(leechAt: Int, now: Long = System.currentTimeMillis()): Int {
     val leeches = db.query(
         "SELECT r.card FROM revlog r JOIN cards c ON c.id = r.card WHERE r.rating = 1 AND r.time > (SELECT MIN(time) FROM revlog f WHERE f.card = r.card AND f.rating > 0) AND $LIVE " +
-            "AND (' ' || c.tags || ' ') NOT LIKE '% ${ReviewLimits.LEECH} %' GROUP BY r.card HAVING COUNT(*) >= ?", arrayOf(leechAt)) { it.long(0) }
+            "AND (' ' || c.tags || ' ') NOT LIKE '% ${ReviewLimits.LEECH} %' GROUP BY r.card HAVING COUNT(*) >= CAST(? AS INTEGER)", arrayOf(leechAt)) { it.long(0) }
     for (c in cardsById(leeches)) updateCard(c.id, c.word, c.sentence, c.meaning, c.fields, "${c.tags} ${ReviewLimits.LEECH} ${ReviewLimits.SUSPENDED}".trim(), now)
     return leeches.size
 }
@@ -47,8 +48,11 @@ fun Srs.markLeeches(leechAt: Int, now: Long = System.currentTimeMillis()): Int {
 fun frequencyOf(fields: String): Int? = runCatching { JSONObject(fields).optString("Frequency").trim().toIntOrNull() }.getOrNull()
 
 fun Srs.queue(now: Long, limits: ReviewLimits = ReviewLimits()): List<Srs.Card> {
-    markLeeches(limits.leechAt, now)
     val start = Srs.nextDay(now) - Srs.DAY
+    if (meta("leech_day") != "$start") {
+        markLeeches(limits.leechAt, now)
+        db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('leech_day', ?)", arrayOf("$start"))
+    }
     val counts = dayCounts(now, limits)
     val buried = if (!limits.buryWord) emptySet() else db.query(
         "SELECT DISTINCT c.word FROM revlog r JOIN cards c ON c.id = r.card WHERE r.time >= ? AND r.rating > 0", arrayOf(start)) { it.string(0) }.toSet()
@@ -59,7 +63,7 @@ fun Srs.queue(now: Long, limits: ReviewLimits = ReviewLimits()): List<Srs.Card> 
         .filter(::open).take(counts.reviewsLeft)
     val fresh = db.query("SELECT $cols FROM cards c WHERE $LIVE AND c.due IS NULL ORDER BY c.created, c.id") { Srs.card(it) }
         .filter(::open)
-        .let { all -> if (limits.byFrequency) all.sortedWith(compareBy(nullsLast()) { c: Srs.Card -> frequencyOf(c.fields) }) else all }
+        .let { all -> if (limits.byFrequency) all.map { it to frequencyOf(it.fields) }.sortedWith(compareBy(nullsLast()) { p: Pair<Srs.Card, Int?> -> p.second }).map { it.first } else all }
         .distinctBy { it.word }
         .take(counts.newLeft)
     return reviews + fresh
