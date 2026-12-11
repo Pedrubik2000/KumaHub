@@ -23,7 +23,7 @@ class PeerSync(
     private val log: (String) -> Unit = {},
     private val body: (JSONObject) -> Unit = {},
     private val answered: (JSONObject) -> Unit = {},
-    media: java.io.File? = null,
+    media: (() -> java.io.File)? = null,
     today: Boolean = false,
 ) {
     private val cards = media?.let { CardClient(prefs, it, log, today) }
@@ -158,6 +158,12 @@ class PeerSync(
     @Volatile private var partsMem: Pair<java.io.File, JSONObject>? = null
     @Volatile private var knownSig: String? = null
 
+    fun mediaRequest(name: String): Pair<String, Map<String, String>>? {
+        val secret = prefs.get(SECRET)?.takeIf { paired() && CardWire.safe(name) } ?: return null
+        val path = "/media/get?n=$name"
+        return "http://${hub()}$path" to mapOf("X-Device" to deviceName(), "X-Sig" to sign(secret, routeBytes(path, ByteArray(0))))
+    }
+
     fun hubApp(): String? = prefs.get(HUB_APP)?.ifBlank { null }
 
     fun sendsCards(): Boolean = SyncProtocol.sendsCards(hubApp(), app)
@@ -237,7 +243,7 @@ class PeerSync(
         }
         val device = deviceName()
         val (read, books) = places?.invoke() ?: (emptyMap<String, JSONObject>() to emptyMap())
-        val keySet = keys.values.toSortedSet().hashCode()
+        val keySet = if (cards?.today == true) 0 else keys.values.toSortedSet().hashCode()
         val since = prefs.get(SINCE)?.let { runCatching { JSONObject(it) }.getOrNull() }?.takeIf { it.optString("hub") == hub() && it.optInt("keys") == keySet }
         val keyed = List(events.length()) { events.getJSONObject(it) }
         val upto = since?.optLong("upto", 0L)?.takeIf { it > 0 && older(keyed, it) == since.optString("older") }
@@ -267,7 +273,7 @@ class PeerSync(
         prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
         answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }
         answer.optJSONObject("carded")?.let { store.takeCarded(it, device) }
-        answer.optJSONObject("cards")?.let { if (cards?.take(store, it, req.cardsSent, hub()) == true) more = true }
+        answer.optJSONObject("cards")?.let { if (cards?.take(store, it, req.cardsSent, hub(), device) == true) more = true }
         val theirs = answer.optJSONArray("events") ?: JSONArray()
         val incoming = List(theirs.length()) { theirs.getJSONObject(it) }
         val ours = byKey(store.cards().map { it.id to keyOf(it) })

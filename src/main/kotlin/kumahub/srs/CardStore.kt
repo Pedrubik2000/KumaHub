@@ -1,5 +1,8 @@
 package kumahub.srs
 
+import org.json.JSONArray
+import org.json.JSONObject
+
 fun Srs.outboxCards(): List<Srs.Card> =
     db.query("SELECT ${Srs.CARD_COLS} FROM cards WHERE id IN (SELECT id FROM outbox WHERE kind = 'cards') ORDER BY id") { Srs.card(it) }
 
@@ -23,9 +26,9 @@ fun Srs.cardByKey(key: String, word: String): Srs.Card? =
     db.query("SELECT ${Srs.CARD_COLS} FROM cards WHERE word = ? ORDER BY (' ' || tags || ' ') LIKE '% ${Srs.DELETED} %', id", arrayOf(word)) { Srs.card(it) }
         .firstOrNull { PeerSync.keyOf(it) == key }
 
-fun Srs.putCard(w: CardWire.Wire, tieWins: Boolean = false): Long? = db.tx {
+fun Srs.putCard(w: CardWire.Wire, tieWins: Boolean = false, relay: Boolean = false): Long? = db.tx {
     val mine = cardByKey(w.key, w.word)
-    when {
+    val id = when {
         mine == null -> {
             var id = w.created
             while (db.query("SELECT 1 FROM cards WHERE id = ?", arrayOf(id)) { 1 }.isNotEmpty()) id++
@@ -40,13 +43,17 @@ fun Srs.putCard(w: CardWire.Wire, tieWins: Boolean = false): Long? = db.tx {
         }
         else -> null
     }
+    if (id != null && relay) db.exec("INSERT OR IGNORE INTO outbox (kind, id) VALUES ('cards', ?)", arrayOf(id))
+    id
 }
 
-fun Srs.topRevlog(): Long = db.query("SELECT IFNULL(MAX(id), 0) FROM revlog") { it.long(0) }.first()
+fun Srs.history(cardId: Long): JSONArray = JSONArray(db.query("SELECT id, time, rating, device FROM revlog WHERE card = ? ORDER BY id", arrayOf(cardId)) {
+    JSONObject().put("id", it.long(0)).put("time", it.long(1)).put("ease", it.int(2)).put("device", it.string(3))
+})
 
-fun Srs.dropVisiting(keep: Set<String>, reviewedUpto: Long): Int = db.tx {
+fun Srs.dropVisiting(keep: Set<String>, me: String, builtAt: Long): Int = db.tx {
     val gone = db.query("SELECT ${Srs.CARD_COLS} FROM cards c WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'cards' AND o.id = c.id) " +
-        "AND IFNULL((SELECT MAX(id) FROM revlog r WHERE r.card = c.id), 0) <= CAST(? AS INTEGER)", arrayOf(reviewedUpto)) { Srs.card(it) }
+        "AND NOT EXISTS (SELECT 1 FROM revlog r WHERE r.card = c.id AND r.device = ? AND r.time >= CAST(? AS INTEGER))", arrayOf(me, builtAt)) { Srs.card(it) }
         .filter { PeerSync.keyOf(it) !in keep }
     for (c in gone) db.exec("DELETE FROM cards WHERE id = ?", arrayOf(c.id))
     gone.size

@@ -6,8 +6,8 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 
-class CardClient(private val prefs: PeerPrefs, private val media: File, private val log: (String) -> Unit, private val today: Boolean = false) {
-    @Volatile private var reviewedUpto = 0L
+class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File, private val log: (String) -> Unit, val today: Boolean = false) {
+    @Volatile private var builtAt = 0L
 
     companion object {
         const val CARDS_REV = "cards_rev"
@@ -18,6 +18,9 @@ class CardClient(private val prefs: PeerPrefs, private val media: File, private 
         const val MEDIA_TRIES = "media_tries"
         const val MAX_WANTED = 20_000
         const val MAX_TRIES = 20
+        private val VIDEO = setOf("mp4", "webm", "mkv", "mov", "m4v")
+
+        fun isVideo(name: String) = name.substringAfterLast('.', "").lowercase() in VIDEO
     }
 
     private fun db(hub: String): String? = prefs.get(CARDS_HUB)?.takeIf { it.substringBefore('|') == hub }?.substringAfter('|')
@@ -32,7 +35,7 @@ class CardClient(private val prefs: PeerPrefs, private val media: File, private 
             val w = CardWire.of(c) ?: continue
             if (sent.putIfAbsent(w.key, c.id to c.modified) == null) up.put(CardWire.json(w))
         }
-        reviewedUpto = store.topRevlog()
+        builtAt = System.currentTimeMillis()
         val part = if (today) JSONObject().put("today", true).put("up", up) else JSONObject().put("since", rev(hub)).put("db", db(hub) ?: "").put("up", up)
         return part to sent
     }
@@ -47,7 +50,15 @@ class CardClient(private val prefs: PeerPrefs, private val media: File, private 
 
     private fun tries(): JSONObject = prefs.get(MEDIA_TRIES)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
 
-    fun take(store: Srs, c: JSONObject, sent: Map<String, Pair<Long, Long>>, hub: String): Boolean {
+    private fun failed(tries: JSONObject, n: String) {
+        val day = System.currentTimeMillis() / 86_400_000L
+        val t = tries.optJSONArray(n)
+        if (t == null || t.optLong(1) != day) tries.put(n, JSONArray().put((t?.optInt(0) ?: 0) + 1).put(day))
+    }
+
+    private fun spent(tries: JSONObject, n: String) = (tries.optJSONArray(n)?.optInt(0) ?: 0) >= MAX_TRIES
+
+    fun take(store: Srs, c: JSONObject, sent: Map<String, Pair<Long, Long>>, hub: String, me: String): Boolean {
         val ok = c.optJSONArray("ok")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
         store.sentCards(ok.mapNotNull { sent[it] }.toMap())
         val down = c.optJSONArray("today") ?: c.optJSONArray("down") ?: JSONArray()
@@ -55,34 +66,41 @@ class CardClient(private val prefs: PeerPrefs, private val media: File, private 
         synchronized(store.mineLock) {
             for (i in 0 until down.length()) {
                 val w = down.optJSONObject(i)?.let(CardWire::read) ?: continue
-                runCatching { store.putCard(w, tieWins = true); names += CardWire.media(w.fields) }.onFailure { log("cards: ${w.key} not taken: $it") }
+                runCatching {
+                    val id = store.putCard(w, tieWins = true) ?: store.cardByKey(w.key, w.word)?.id
+                    names += CardWire.media(w.fields)
+                    val past = down.optJSONObject(i).optJSONArray("history")
+                    if (id != null && past != null) store.take(List(past.length()) { past.getJSONObject(it) to id })
+                }.onFailure { log("cards: ${w.key} not taken: $it") }
             }
         }
         if (c.has("today")) {
             val keep = (0 until down.length()).mapNotNull { down.optJSONObject(it)?.optString("key") }.toSet()
-            store.dropVisiting(keep, reviewedUpto).takeIf { it > 0 }?.let { log("cards: dropped $it done cards") }
+            store.dropVisiting(keep, me, builtAt).takeIf { it > 0 }?.let { log("cards: dropped $it done cards") }
         } else { prefs.put(CARDS_REV, c.optLong("rev").toString()); prefs.put(CARDS_HUB, "$hub|${c.optString("db")}") }
         wanted(MEDIA_UP, wanted(MEDIA_UP) + c.optJSONArray("need")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().filter(CardWire::safe))
-        wanted(MEDIA_DOWN, wanted(MEDIA_DOWN) + names.filter { !File(media, it).isFile })
+        val media = mediaDir()
+        wanted(MEDIA_DOWN, wanted(MEDIA_DOWN) + names.filter { !File(media, it).isFile && !(today && isVideo(it)) })
         if (down.length() > 0 || ok.isNotEmpty()) log("cards: sent ${ok.size}, took ${down.length()}")
         return c.optBoolean("more") || sent.size >= CARDS_UP && ok.isNotEmpty()
     }
 
     fun move(hub: String, device: String, secret: String) {
+        val media = mediaDir()
+        val tries = tries()
         val up = wanted(MEDIA_UP)
         for (n in up.toList()) {
             val f = File(media, n)
-            if (!f.isFile || f.length() > kumahub.srs.hub.HubServer.MAX_BODY) { up -= n; continue }
+            if (!f.isFile || f.length() > kumahub.srs.hub.HubServer.MAX_BODY || spent(tries, "^$n")) { up -= n; tries.remove("^$n"); continue }
             runCatching { PeerSync.open(hub, "/media/put?n=$n", device, secret, f.readBytes()).run { try { check(responseCode == 200) { "put $n: $responseCode" } } finally { disconnect() } } }
-                .onSuccess { up -= n }.onFailure { log("media up $n failed: $it") }
+                .onSuccess { up -= n; tries.remove("^$n") }.onFailure { failed(tries, "^$n"); log("media up $n failed: $it") }
         }
         wanted(MEDIA_UP, up)
         media.mkdirs()
         val down = wanted(MEDIA_DOWN)
-        val tries = tries()
         for (n in down.toList()) {
             if (File(media, n).isFile) { down -= n; tries.remove(n); continue }
-            if (tries.optInt(n) >= MAX_TRIES) { down -= n; tries.remove(n); log("media down $n: gave up after $MAX_TRIES tries"); continue }
+            if (spent(tries, n)) { down -= n; tries.remove(n); log("media down $n: gave up after $MAX_TRIES days"); continue }
             val tmp = File(media, ".$n.part")
             runCatching {
                 val u = PeerSync.open(hub, "/media/get?n=$n", device, secret)
@@ -91,7 +109,7 @@ class CardClient(private val prefs: PeerPrefs, private val media: File, private 
                     u.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
                     Files.move(tmp.toPath(), File(media, n).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 } finally { u.disconnect(); tmp.delete() }
-            }.onSuccess { down -= n; tries.remove(n) }.onFailure { tries.put(n, tries.optInt(n) + 1); log("media down $n failed: $it") }
+            }.onSuccess { down -= n; tries.remove(n) }.onFailure { failed(tries, n); log("media down $n failed: $it") }
         }
         wanted(MEDIA_DOWN, down)
         prefs.put(MEDIA_TRIES, tries.takeIf { it.length() > 0 }?.toString())

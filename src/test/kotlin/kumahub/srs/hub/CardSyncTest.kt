@@ -30,7 +30,7 @@ class CardSyncTest {
         val store = store(name)
         val media = File(dir, "$name-media").apply { mkdirs() }
         val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to name, PeerSync.HUB to "127.0.0.1:${hub.localPort}"))
-        return Device(name, store, media, PeerSync(prefs.asPrefs(), { store }, "m", media = media))
+        return Device(name, store, media, PeerSync(prefs.asPrefs(), { store }, "m", media = { media }))
     }
 
     private fun Srs.mine(w: String, r: String, extra: String = "") =
@@ -43,7 +43,7 @@ class CardSyncTest {
         val hubMedia = File(dir, "hub-media").apply { mkdirs() }
         lateinit var h: HubServer
         h = HubServer(HubStore(File(dir, "hub.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> h.allow(d) },
-            cards = CardHub({ hubStore }, hubMedia)).also { it.start(); servers += it }
+            cards = CardHub({ hubStore }, { hubMedia })).also { it.start(); servers += it }
         hubStore.mine("犬", "いぬ", ""","Image":"<img src=\"dog.jpg\">"""")
         File(hubMedia, "dog.jpg").writeText("DOG")
 
@@ -83,7 +83,7 @@ class CardSyncTest {
         val hubStore = store("hub")
         lateinit var h: HubServer
         h = HubServer(HubStore(File(dir, "hub.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> h.allow(d) },
-            cards = CardHub({ hubStore }, File(dir, "hub-media"))).also { it.start(); servers += it }
+            cards = CardHub({ hubStore }, { File(dir, "hub-media") })).also { it.start(); servers += it }
         repeat(CardHub.PAGE * 2 + 7) { hubStore.addCard("語$it", "", "", null, null, null, """{"Reading":"ご"}""", "", now = 1_000_000L + it) }
         val tab = device("Tab", h)
         assertTrue(tab.peer.pair() is PeerSync.PairState.Paired)
@@ -104,7 +104,7 @@ class CardSyncTest {
         val hubMedia = File(dir, "hub-media").apply { mkdirs() }
         lateinit var h: HubServer
         h = HubServer(HubStore(File(dir, "hub.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> h.allow(d) },
-            cards = CardHub({ hubStore }, hubMedia)).also { it.start(); servers += it }
+            cards = CardHub({ hubStore }, { hubMedia })).also { it.start(); servers += it }
         val tab = device("Tab", h)
         File(tab.media, "late.ogg").writeText("LATE")
         tab.store.mine("鳥", "とり", ""","Sentence Audio":"[audio:late.ogg]"""")
@@ -123,7 +123,7 @@ class CardSyncTest {
 
         val again = Srs(JdbcSqlDb(File(dir, "Tab2.db")).also { open += it }, "Tab")
         val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to "Tab", PeerSync.HUB to "127.0.0.1:${h.localPort}"))
-        val fresh = PeerSync(prefs.asPrefs(), { again }, "m", media = File(dir, "Tab2-media"))
+        val fresh = PeerSync(prefs.asPrefs(), { again }, "m", media = { File(dir, "Tab2-media") })
         assertTrue(fresh.pair() is PeerSync.PairState.Paired)
         assertTrue(fresh.sync())
         assertEquals(listOf("魚[さかな]", "鳥[とり]"), live(again), "the same device name after a reinstall gets its own cards back")
@@ -135,7 +135,7 @@ class CardSyncTest {
         val hubMedia = File(dir, "hub-media").apply { mkdirs() }
         lateinit var h: HubServer
         h = HubServer(HubStore(File(dir, "hub.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> h.allow(d) },
-            cards = CardHub({ hubStore }, hubMedia, limits = { kumahub.srs.ReviewLimits(newPerDay = 3) })).also { it.start(); servers += it }
+            cards = CardHub({ hubStore }, { hubMedia }, limits = { kumahub.srs.ReviewLimits(newPerDay = 3) })).also { it.start(); servers += it }
         val now = System.currentTimeMillis()
         val words = (1..6).map { hubStore.addCard("新$it", "", "", null, null, null, """{"Reading":"しん","Frequency":"$it"}""", "", now = now - 100_000 + it) }
         File(hubMedia, "tv.jpg").writeText("TV")
@@ -143,7 +143,7 @@ class CardSyncTest {
         val tvStore = store("TV")
         val tvMedia = File(dir, "TV-media")
         val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to "TV", PeerSync.HUB to "127.0.0.1:${h.localPort}"))
-        val tv = PeerSync(prefs.asPrefs(), { tvStore }, "m", media = tvMedia, today = true)
+        val tv = PeerSync(prefs.asPrefs(), { tvStore }, "m", media = { tvMedia }, today = true)
         assertTrue(tv.pair() is PeerSync.PairState.Paired)
         assertTrue(tv.sync(), tv.status())
         assertEquals(listOf("新1", "新2", "新3"), live(tvStore))
@@ -159,5 +159,28 @@ class CardSyncTest {
         hubStore.rate(hubCard.id, 3)
         assertTrue(tv.sync())
         assertEquals(listOf("新2", "新3"), live(tvStore), "a card reviewed and sent is dropped; today's limit is shared")
+    }
+
+    @Test fun aCardMinedOnATvBehindTheTabletHubReachesThePc() {
+        val pcStore = store("pc")
+        lateinit var pc: HubServer
+        pc = HubServer(HubStore(File(dir, "pc.json"), "PC"), 0, InetAddress.getLoopbackAddress(), { d, _ -> pc.allow(d) },
+            cards = CardHub({ pcStore }, { File(dir, "pc-media") })).also { it.start(); servers += it }
+        val tab = device("Tab", pc)
+        lateinit var tabHub: HubServer
+        tabHub = HubServer(HubStore(File(dir, "tab.json"), "Tab"), 0, InetAddress.getLoopbackAddress(), { d, _ -> tabHub.allow(d) },
+            cards = CardHub({ tab.store }, { tab.media })).also { it.start(); servers += it }
+        val tvStore = store("TV")
+        val prefs = HashMap<String, String?>(mapOf(PeerSync.DEVICE_NAME to "TV", PeerSync.HUB to "127.0.0.1:${tabHub.localPort}"))
+        val tv = PeerSync(prefs.asPrefs(), { tvStore }, "m", media = { File(dir, "TV-media") }, today = true)
+        assertTrue(tv.pair() is PeerSync.PairState.Paired)
+        assertTrue(tab.peer.pair() is PeerSync.PairState.Paired)
+        tvStore.mine("蛙", "かえる")
+        assertTrue(tv.sync())
+        assertEquals(listOf("蛙[かえる]"), live(tab.store))
+        assertTrue(tab.peer.sync())
+        assertEquals(listOf("蛙[かえる]"), live(pcStore), "the tablet relays what its own devices sent")
+        assertTrue(tab.peer.sync())
+        assertEquals(1, pcStore.cards().size)
     }
 }
