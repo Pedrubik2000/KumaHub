@@ -160,7 +160,7 @@ class PeerSync(
 
     fun mediaRequest(name: String): Pair<String, Map<String, String>>? {
         val secret = prefs.get(SECRET)?.takeIf { paired() && CardWire.safe(name) } ?: return null
-        val path = "/media/get?n=$name"
+        val path = "/media/get?n=${CardWire.query(name)}"
         return "http://${hub()}$path" to mapOf("X-Device" to deviceName(), "X-Sig" to sign(secret, routeBytes(path, ByteArray(0))))
     }
 

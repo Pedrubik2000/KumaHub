@@ -35,7 +35,7 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
             if (sent.size >= CARDS_UP) break
             val w = CardWire.of(c) ?: continue
             if (sent.putIfAbsent(w.key, c.id to (revs[c.id] ?: 0L)) != null) continue
-            CardWire.unsafe(c.fields).forEach { log("media $it on ${w.key}: name can't travel (only A-Z a-z 0-9 . _ -, up to 200 chars)") }
+            CardWire.unsafe(c.fields).forEach { log("media $it on ${w.key}: name can't travel (path or Windows-forbidden characters, or over 200 UTF-8 bytes)") }
             store.wire(c)?.let(up::put)
         }
         builtAt = System.currentTimeMillis()
@@ -97,7 +97,7 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
         for (n in up.toList()) {
             val f = File(media, n)
             if (!f.isFile || f.length() > kumahub.srs.hub.HubServer.MAX_BODY || spent(tries, "^$n")) { log("media up $n: ${if (spent(tries, "^$n")) "retries spent" else "not in ${media.path} or too big"}, not sent"); up -= n; tries.remove("^$n"); continue }
-            runCatching { PeerSync.open(hub, "/media/put?n=$n", device, secret, f.readBytes()).run { try { check(responseCode == 200) { "put $n: $responseCode" } } finally { disconnect() } } }
+            runCatching { PeerSync.open(hub, "/media/put?n=${CardWire.query(n)}", device, secret, f.readBytes()).run { try { check(responseCode == 200) { "put $n: $responseCode" } } finally { disconnect() } } }
                 .onSuccess { up -= n; tries.remove("^$n") }.onFailure { failed(tries, "^$n"); log("media up $n failed: $it") }
         }
         wanted(MEDIA_UP, up)
@@ -108,7 +108,7 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
             if (spent(tries, n)) { down -= n; tries.remove(n); log("media down $n: gave up after $MAX_TRIES days"); continue }
             val tmp = File(media, ".$n.part")
             runCatching {
-                val u = PeerSync.open(hub, "/media/get?n=$n", device, secret)
+                val u = PeerSync.open(hub, "/media/get?n=${CardWire.query(n)}", device, secret)
                 try {
                     check(u.responseCode == 200) { "get $n: ${u.responseCode}" }
                     u.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }

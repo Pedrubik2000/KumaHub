@@ -10,9 +10,11 @@ object CardWire {
 
     private val AUDIO = Regex("""\[audio:([^\]\r\n]+)]""")
     private val IMG = Regex("""<img[^>]*\bsrc\s*=\s*["']([^"']+)["']""")
-    private val SAFE = Regex("""[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}""")
+    private val BAD = Regex("""[\u0000-\u001f\u007f<>:"/\\|?*]""")
 
-    fun safe(name: String): Boolean = SAFE.matches(name)
+    fun safe(name: String): Boolean = name.isNotEmpty() && name.toByteArray().size <= 200 && name[0] != '.' && name.last() != '.' && name.last() != ' ' && !BAD.containsMatchIn(name)
+
+    fun query(name: String): String = java.net.URLEncoder.encode(name, "UTF-8")
 
     fun media(fields: String): Set<String> = named(fields).filter(::safe).toSet()
 

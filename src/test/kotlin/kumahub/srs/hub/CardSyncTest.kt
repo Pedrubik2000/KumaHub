@@ -49,7 +49,8 @@ class CardSyncTest {
 
         val tab = device("Tab", h); val pc = device("Laptop", h)
         File(tab.media, "cat.ogg").writeText("MEOW")
-        val cat = tab.store.mine("猫", "ねこ", ""","Sentence Audio":"[audio:cat.ogg]","Video":"[audio:../evil.mp4]"""")
+        File(tab.media, "ダンダダン_第2期 猫.webp").writeText("PIC")
+        val cat = tab.store.mine("猫", "ねこ", ""","Sentence Audio":"[audio:cat.ogg]","Video":"[audio:../evil.mp4]","Image":"<img src=\"ダンダダン_第2期 猫.webp\">"""")
         tab.store.rate(cat.id, 3)
         assertTrue(tab.peer.pair() is PeerSync.PairState.Paired)
         assertTrue(pc.peer.pair() is PeerSync.PairState.Paired)
@@ -64,6 +65,7 @@ class CardSyncTest {
         assertTrue(pc.peer.sync(), pc.peer.status())
         assertEquals(listOf("犬[いぬ]", "猫[ねこ]"), live(pc.store))
         assertEquals("MEOW", File(pc.media, "cat.ogg").readText())
+        assertEquals("PIC", File(pc.media, "ダンダダン_第2期 猫.webp").readText(), "a Japanese file name travels as it is")
         assertTrue(pc.peer.sync())
         val pcCat = pc.store.cards().first { it.word == "猫[ねこ]" }
         assertTrue(pcCat.lastReview != null, "the tablet's review reached the PC once it had the card")
