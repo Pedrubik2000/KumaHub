@@ -14,7 +14,7 @@ fun HubServer.relayHachidori(port: Int = HACHIDORI_PC_PORT, timeoutMs: Int = 60_
             connectTimeout = 2_000; readTimeout = readMs; requestMethod = "POST"; doOutput = true
             try { outputStream.use { it.write(body) } } catch (e: java.io.IOException) { disconnect(); throw e }
         }
-    route("/hd/call") { c ->
+    route("/hd/call", HubServer.MAX_BODY) { c ->
         val long = runCatching { JSONObject(String(c.body, Charsets.UTF_8)).let { it.optString("fn") in LONG || it.optString("op") in LONG } }.getOrDefault(false)
         val u = try { post("call", c.body, if (long) longMs else timeoutMs) } catch (e: java.io.IOException) { return@route HubServer.Reply(502, "PC app not answering on $port".toByteArray()) }
         try {

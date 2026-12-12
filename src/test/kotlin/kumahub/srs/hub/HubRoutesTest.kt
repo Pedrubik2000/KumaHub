@@ -59,6 +59,8 @@ class HubRoutesTest {
             assertEquals("食べた", JSONObject(String(body)).getJSONObject("echo").getJSONArray("args").getString(0))
             assertTrue(PeerSync.verify("s1", body, ok.getHeaderField("X-Sig")))
             assertEquals(403, PeerSync.open(hub.at(), "/hd/call", "Tab", "s1", "{\"fn\":\"hdw_import\"}".toByteArray()).responseCode)
+            val big = "{\"fn\":\"hdw_import\",\"pad\":\"${"x".repeat(2 shl 20)}\"}".toByteArray()
+            assertEquals(403, PeerSync.open(hub.at(), "/hd/call", "Tab", "s1", big).responseCode, "a 2 MB long call reaches the PC app (no 413)")
             assertEquals(404, PeerSync.open(hub.at(), "/hd/stream", "Tab", "s1", "{}".toByteArray()).responseCode)
         } finally { pc.stop(0) }
         val dead = server("Dead").apply { store.addPeer("Tab", "s1"); relayHachidori(1) }
