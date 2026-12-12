@@ -82,7 +82,7 @@ class SettingsSync(
     private fun write(o: JSONObject) {
         state.parentFile?.mkdirs()
         val part = File(state.path + ".part")
-        part.writeText(o.toString())
+        java.io.FileOutputStream(part).use { it.write(o.toString().toByteArray()); it.fd.sync() }
         Files.move(part.toPath(), state.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
     }
 
