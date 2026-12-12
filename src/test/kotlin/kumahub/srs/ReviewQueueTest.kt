@@ -71,7 +71,37 @@ class ReviewQueueTest {
         val c = s.card("leech", null, noon - 100 * Srs.DAY)
         s.rate(c.id, 3, now = noon - 90 * Srs.DAY)
         repeat(8) { s.rate(c.id, 1, now = noon - (80 - it * 5) * Srs.DAY) }
-        assertTrue(s.queue(noon).none { it.id == c.id })
+        s.queue(noon)
+        assertTrue("leech" !in s.cardsById(listOf(c.id)).single().tags, "only the hub marks leeches")
+        assertTrue(s.queue(noon, ReviewLimits(markLeeches = true)).none { it.id == c.id })
         assertTrue(s.cardsById(listOf(c.id)).single().tags.split(' ').containsAll(listOf("leech", "suspended")))
+        assertEquals(0, s.db.query("SELECT COUNT(*) FROM outbox WHERE kind <> 'cards'") { it.int(0) }.first(), "reviews leave no outbox rows")
+    }
+
+    @Test fun aLocalRankOrdersNewCardsWithoutTouchingTheCard() {
+        val s = store()
+        val a = s.addCard("甲", "", "", null, null, null, """{"Frequency":"100"}""", "", now = noon - 10)
+        val b = s.addCard("乙", "", "", null, null, null, """{"Frequency":"5"}""", "", now = noon - 5)
+        assertEquals(listOf(b.id, a.id), s.queue(noon).map { it.id })
+        val before = s.cardsById(listOf(a.id)).single().modified
+        s.setRank(a.id, 1)
+        assertEquals(listOf(a.id, b.id), s.queue(noon).map { it.id })
+        assertEquals(before, s.cardsById(listOf(a.id)).single().modified)
+    }
+
+    @Test fun aTvDropsOnlyCardsItsHubConfirmedAndResendsTheRest() {
+        val s = store()
+        val c = s.addCard("猫", "", "", null, null, null, "{}", "", now = noon)
+        val key = PeerSync.keyOf(c)!!
+        s.db.exec("DELETE FROM outbox")
+        assertEquals(0, s.dropVisiting(emptySet(), 0, "hub"))
+        assertEquals(1, s.outboxCards().size, "a card the hub never confirmed goes out again")
+        s.held("other", listOf(key))
+        s.db.exec("DELETE FROM outbox")
+        assertEquals(0, s.dropVisiting(emptySet(), 0, "hub"), "another hub's confirmation doesn't count")
+        s.held("hub", listOf(key))
+        s.db.exec("DELETE FROM outbox")
+        assertEquals(1, s.dropVisiting(emptySet(), 0, "hub"))
+        assertTrue(s.cardsById(listOf(c.id)).isEmpty())
     }
 }

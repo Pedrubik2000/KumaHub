@@ -14,10 +14,14 @@ object CardWire {
 
     fun safe(name: String): Boolean = SAFE.matches(name)
 
-    fun media(fields: String): Set<String> {
-        val o = runCatching { JSONObject(fields) }.getOrNull() ?: return emptySet()
+    fun media(fields: String): Set<String> = named(fields).filter(::safe).toSet()
+
+    fun unsafe(fields: String): Set<String> = named(fields).filterNot(::safe).toSet()
+
+    private fun named(fields: String): Sequence<String> {
+        val o = runCatching { JSONObject(fields) }.getOrNull() ?: return emptySequence()
         val text = o.keys().asSequence().map { o.optString(it) }.joinToString(" ")
-        return (AUDIO.findAll(text).map { it.groupValues[1] } + IMG.findAll(text).map { it.groupValues[1] }).filter(::safe).toSet()
+        return AUDIO.findAll(text).map { it.groupValues[1] } + IMG.findAll(text).map { it.groupValues[1] }
     }
 
     fun media(o: JSONObject): Set<String> = media(o.optString("fields", "{}")) + (o.optJSONArray("contexts")?.let { a ->

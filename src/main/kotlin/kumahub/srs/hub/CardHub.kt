@@ -8,6 +8,7 @@ import kumahub.srs.mergeContexts
 import kumahub.srs.touchCard
 import kumahub.srs.wire
 import kumahub.srs.queue
+import kumahub.srs.leechesOncePerDay
 import kumahub.srs.cardByKey
 import kumahub.srs.cardsId
 import kumahub.srs.changedSince
@@ -50,6 +51,7 @@ class CardHub(private val srs: () -> Srs, private val mediaDir: () -> File, priv
                 }.onFailure { log("cards: ${w.key} from $from not stored: $it") }
             }
         }
+        synchronized(store.mineLock) { store.leechesOncePerDay(System.currentTimeMillis(), limits().leechAt) }
         if (c.optBoolean("today")) {
             val today = store.queue(System.currentTimeMillis(), limits()).mapNotNull { c -> store.wire(c)?.put("history", store.history(c.id)) }
             answer.put("cards", JSONObject().put("db", id).put("today", JSONArray(today)).put("need", JSONArray(need)).put("ok", ok))

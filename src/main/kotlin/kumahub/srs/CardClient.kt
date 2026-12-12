@@ -34,7 +34,9 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
         for (c in store.outboxCards()) {
             if (sent.size >= CARDS_UP) break
             val w = CardWire.of(c) ?: continue
-            if (sent.putIfAbsent(w.key, c.id to (revs[c.id] ?: 0L)) == null) store.wire(c)?.let(up::put)
+            if (sent.putIfAbsent(w.key, c.id to (revs[c.id] ?: 0L)) != null) continue
+            CardWire.unsafe(c.fields).forEach { log("media $it on ${w.key}: name can't travel (only A-Z a-z 0-9 . _ -, up to 200 chars)") }
+            store.wire(c)?.let(up::put)
         }
         builtAt = System.currentTimeMillis()
         val part = if (today) JSONObject().put("today", true).put("up", up) else JSONObject().put("since", rev(hub)).put("db", db(hub) ?: "").put("up", up)
@@ -78,7 +80,8 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
         }
         if (c.has("today")) {
             val keep = (0 until down.length()).mapNotNull { down.optJSONObject(it)?.optString("key") }.toSet()
-            store.dropVisiting(keep, builtAt).takeIf { it > 0 }?.let { log("cards: dropped $it done cards") }
+            store.held(hub, ok + keep)
+            store.dropVisiting(keep, builtAt, hub).takeIf { it > 0 }?.let { log("cards: dropped $it done cards") }
         } else { prefs.put(CARDS_REV, c.optLong("rev").toString()); prefs.put(CARDS_HUB, "$hub|${c.optString("db")}") }
         wanted(MEDIA_UP, wanted(MEDIA_UP) + c.optJSONArray("need")?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty().filter(CardWire::safe))
         val media = mediaDir()

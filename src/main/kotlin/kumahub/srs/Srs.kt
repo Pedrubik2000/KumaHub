@@ -330,12 +330,7 @@ class Srs(val db: SqlDb, private val device: String) {
     private fun insert(table: String, v: Map<String, Any?>, or: String = "") =
         db.exec("INSERT $or INTO $table (${v.keys.joinToString()}) VALUES (${v.keys.joinToString { "?" }})", v.values.toTypedArray())
 
-    private fun append(table: String, v: Map<String, Any?>) {
-        db.tx {
-            insert(table, v)
-            insert("outbox", mapOf("kind" to table, "id" to v["id"]), "OR IGNORE")
-        }
-    }
+    private fun append(table: String, v: Map<String, Any?>) = db.tx { insert(table, v); if (table == "cards") insert("outbox", mapOf("kind" to table, "id" to v["id"]), "OR IGNORE") }
 
     fun dump(): JSONObject = JSONObject().apply {
         for (t in listOf("meta", "cards", "revlog", "exposures"))
@@ -429,6 +424,11 @@ class Srs(val db: SqlDb, private val device: String) {
             "CREATE TRIGGER IF NOT EXISTS hub_rev_ins AFTER INSERT ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev)); END",
             "CREATE TRIGGER IF NOT EXISTS hub_rev_upd AFTER UPDATE OF word, sentence, meaning, fields, tags, modified ON cards BEGIN INSERT OR REPLACE INTO hub_rev (card, rev) VALUES (new.id, (SELECT IFNULL(MAX(rev), 0) + 1 FROM hub_rev)); END",
             "INSERT OR IGNORE INTO hub_rev (card, rev) SELECT id, 1 FROM cards",
+            "CREATE TABLE IF NOT EXISTS card_rank (card INTEGER PRIMARY KEY, rank INTEGER NOT NULL)",
+            "CREATE TRIGGER IF NOT EXISTS card_rank_gone AFTER DELETE ON cards BEGIN DELETE FROM card_rank WHERE card = old.id; END",
+            "DELETE FROM card_rank WHERE card NOT IN (SELECT id FROM cards)",
+            "CREATE TABLE IF NOT EXISTS hub_held (hub TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (hub, key))",
+            "DELETE FROM outbox WHERE kind IN ('revlog', 'exposures')",
         )
 
         val SCHEMA = listOf(

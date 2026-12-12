@@ -55,11 +55,22 @@ fun Srs.history(cardId: Long): JSONArray = JSONArray(db.query("SELECT id, time, 
     JSONObject().put("id", it.long(0)).put("time", it.long(1)).put("ease", it.int(2)).put("device", it.string(3))
 })
 
-fun Srs.dropVisiting(keep: Set<String>, builtAt: Long): Int = db.tx {
-    val gone = db.query("SELECT ${Srs.CARD_COLS} FROM cards c WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'cards' AND o.id = c.id) " +
+fun Srs.held(hub: String, keys: Collection<String>) = db.tx {
+    db.exec("DELETE FROM hub_held WHERE hub <> ?", arrayOf(hub))
+    for (k in keys) db.exec("INSERT OR IGNORE INTO hub_held (hub, key) VALUES (?, ?)", arrayOf(hub, k))
+}
+
+fun Srs.dropVisiting(keep: Set<String>, builtAt: Long, hub: String): Int = db.tx {
+    val done = db.query("SELECT ${Srs.CARD_COLS} FROM cards c WHERE NOT EXISTS (SELECT 1 FROM outbox o WHERE o.kind = 'cards' AND o.id = c.id) " +
         "AND NOT EXISTS (SELECT 1 FROM revlog r WHERE r.card = c.id AND r.time >= CAST(? AS INTEGER))", arrayOf(builtAt)) { Srs.card(it) }
-        .filter { PeerSync.keyOf(it) !in keep }
-    for (c in gone) db.exec("DELETE FROM cards WHERE id = ?", arrayOf(c.id))
+        .mapNotNull { c -> PeerSync.keyOf(c)?.takeIf { it !in keep }?.let { c to it } }
+    val held = db.query("SELECT key FROM hub_held WHERE hub = ?", arrayOf(hub)) { it.string(0) }.toSet()
+    val (gone, unsure) = done.partition { it.second in held }
+    for ((c, k) in gone) {
+        db.exec("DELETE FROM cards WHERE id = ?", arrayOf(c.id))
+        db.exec("DELETE FROM hub_held WHERE hub = ? AND key = ?", arrayOf(hub, k))
+    }
+    for ((c, _) in unsure) db.exec("INSERT OR IGNORE INTO outbox (kind, id) VALUES ('cards', ?)", arrayOf(c.id))
     gone.size
 }
 

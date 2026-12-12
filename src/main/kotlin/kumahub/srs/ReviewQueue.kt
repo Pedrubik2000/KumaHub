@@ -8,6 +8,7 @@ data class ReviewLimits(
     val byFrequency: Boolean = true,
     val buryWord: Boolean = true,
     val leechAt: Int = 8,
+    val markLeeches: Boolean = false,
 ) {
     companion object {
         const val NEW = "shared.review.new_per_day"
@@ -47,12 +48,21 @@ fun Srs.markLeeches(leechAt: Int, now: Long = System.currentTimeMillis()): Int {
 
 fun frequencyOf(fields: String): Int? = runCatching { JSONObject(fields).optString("Frequency").trim().toIntOrNull() }.getOrNull()
 
+fun Srs.setRank(card: Long, rank: Int?) {
+    if (rank == null) db.exec("DELETE FROM card_rank WHERE card = ?", arrayOf(card))
+    else db.exec("INSERT OR REPLACE INTO card_rank (card, rank) VALUES (?, ?)", arrayOf(card, rank))
+}
+
+fun Srs.leechesOncePerDay(now: Long, leechAt: Int) {
+    val start = Srs.nextDay(now) - Srs.DAY
+    if (meta("leech_day") == "$start") return
+    markLeeches(leechAt, now)
+    db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('leech_day', ?)", arrayOf("$start"))
+}
+
 fun Srs.queue(now: Long, limits: ReviewLimits = ReviewLimits()): List<Srs.Card> {
     val start = Srs.nextDay(now) - Srs.DAY
-    if (meta("leech_day") != "$start") {
-        markLeeches(limits.leechAt, now)
-        db.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('leech_day', ?)", arrayOf("$start"))
-    }
+    if (limits.markLeeches) leechesOncePerDay(now, limits.leechAt)
     val counts = dayCounts(now, limits)
     val buried = if (!limits.buryWord) emptySet() else db.query(
         "SELECT DISTINCT c.word FROM revlog r JOIN cards c ON c.id = r.card WHERE r.time >= ? AND r.rating > 0", arrayOf(start)) { it.string(0) }.toSet()
@@ -63,7 +73,10 @@ fun Srs.queue(now: Long, limits: ReviewLimits = ReviewLimits()): List<Srs.Card> 
         .filter(::open).take(counts.reviewsLeft)
     val fresh = db.query("SELECT $cols FROM cards c WHERE $LIVE AND c.due IS NULL ORDER BY c.created, c.id") { Srs.card(it) }
         .filter(::open)
-        .let { all -> if (limits.byFrequency) all.map { it to frequencyOf(it.fields) }.sortedWith(compareBy(nullsLast()) { p: Pair<Srs.Card, Int?> -> p.second }).map { it.first } else all }
+        .let { all ->
+            val ranks = if (limits.byFrequency) db.query("SELECT card, rank FROM card_rank") { it.long(0) to it.int(1) }.toMap() else emptyMap()
+            if (limits.byFrequency) all.map { it to (ranks[it.id] ?: frequencyOf(it.fields)) }.sortedWith(compareBy(nullsLast()) { p: Pair<Srs.Card, Int?> -> p.second }).map { it.first } else all
+        }
         .distinctBy { it.word }
         .take(counts.newLeft)
     return reviews + fresh
