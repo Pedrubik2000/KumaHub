@@ -150,6 +150,10 @@ class CardSyncTest {
         assertTrue(tv.sync(), tv.status())
         assertEquals(listOf("新1", "新2", "新3"), live(tvStore))
         assertEquals("TV", File(tvMedia, "tv.jpg").readText())
+        val (url, headers) = tv.mediaRequest("tv.jpg")!!
+        val stream = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply { headers.forEach { (k, v) -> setRequestProperty(k, v) }; setRequestProperty("Range", "bytes=1-") }
+        assertEquals(206, stream.responseCode, "the TV streams card media from the hub with ranges")
+        assertEquals("V", stream.inputStream.readBytes().decodeToString())
 
         val done = tvStore.cards().first { it.word == "新1" }
         tvStore.rate(done.id, 3)

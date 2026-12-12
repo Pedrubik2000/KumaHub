@@ -21,6 +21,12 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
         private val VIDEO = setOf("mp4", "webm", "mkv", "mov", "m4v")
 
         fun isVideo(name: String) = name.substringAfterLast('.', "").lowercase() in VIDEO
+
+        fun mediaRequest(hub: String, device: String, secret: String, name: String): Pair<String, Map<String, String>>? {
+            if (!CardWire.safe(name)) return null
+            val path = "/media/get?n=${CardWire.query(name)}"
+            return "http://${hub.trim()}$path" to mapOf("X-Device" to device, "X-Sig" to PeerSync.sign(secret, PeerSync.routeBytes(path, ByteArray(0))))
+        }
     }
 
     private fun db(hub: String): String? = prefs.get(CARDS_HUB)?.takeIf { it.substringBefore('|') == hub }?.substringAfter('|')
