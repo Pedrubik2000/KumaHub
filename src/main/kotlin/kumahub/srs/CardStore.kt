@@ -90,12 +90,12 @@ fun Srs.wire(c: Srs.Card): JSONObject? = CardWire.of(c)?.let { w ->
 fun Srs.mergeContexts(id: Long, a: JSONArray?, mediaDir: java.io.File?): Int {
     if (a == null || a.length() == 0) return 0
     var added = 0
-    val have = contexts(id).map { listOf(it.time, it.title, it.volume, it.page, it.sentence) }.toSet()
+    val have = contexts(id).map { listOf(it.title, it.volume, it.page, it.sentence) }.toHashSet()
     for (i in 0 until a.length()) {
         val x = a.optJSONObject(i) ?: continue
         fun s(k: String) = if (x.isNull(k)) null else x.optString(k)
         val page = if (x.isNull("page")) null else x.optInt("page")
-        if (listOf(x.optLong("time"), s("title"), s("volume"), page, s("sentence")) in have) continue
+        if (!have.add(listOf(s("title"), s("volume"), page, s("sentence")))) continue
         db.exec("INSERT INTO contexts (card, time, title, volume, page, sentence, image) VALUES (?, ?, ?, ?, ?, ?, ?)",
             arrayOf(id, x.optLong("time"), s("title"), s("volume"), page, s("sentence"), s("image")?.takeIf(CardWire::safe)?.let { n -> mediaDir?.let { java.io.File(it, n).path } ?: n }))
         added++

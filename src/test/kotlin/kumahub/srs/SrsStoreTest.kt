@@ -41,6 +41,13 @@ class SrsStoreTest {
         assertEquals(0, s.contexts(c.id).size)
         s.addContext(c.id, "t", "v", 3, "sentence", null, now = 5_000L)
         assertEquals("sentence", s.contexts(c.id).single().sentence)
+        val first = s.contexts(c.id).single().id
+        assertEquals(first, s.addContext(c.id, "t", "v", 3, "sentence", "again.webp", now = 9_000L))
+        assertEquals(1, s.contexts(c.id).size)
+        s.addContext(c.id, "t", null, null, "sentence", null, now = 9_500L)
+        assertEquals(2, s.contexts(c.id).size)
+        s.addContext(c.id, "t", null, null, "sentence", null, now = 9_900L)
+        assertEquals(2, s.contexts(c.id).size)
     }
 
     @Test fun reviewCrossesByWordKey() {
