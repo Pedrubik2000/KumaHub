@@ -59,10 +59,12 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
 
     private fun tries(): JSONObject = prefs.get(MEDIA_TRIES)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: JSONObject()
 
-    private fun failed(tries: JSONObject, n: String) {
+    private fun failed(tries: JSONObject, n: String): Boolean {
         val day = System.currentTimeMillis() / 86_400_000L
         val t = tries.optJSONArray(n)
-        if (t == null || t.optLong(1) != day) tries.put(n, JSONArray().put((t?.optInt(0) ?: 0) + 1).put(day))
+        if (t != null && t.optLong(1) == day) return false
+        tries.put(n, JSONArray().put((t?.optInt(0) ?: 0) + 1).put(day))
+        return true
     }
 
     private fun spent(tries: JSONObject, n: String) = (tries.optJSONArray(n)?.optInt(0) ?: 0) >= MAX_TRIES
@@ -104,7 +106,7 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
             val f = File(media, n)
             if (!f.isFile || f.length() > kumahub.srs.hub.HubServer.MAX_BODY || spent(tries, "^$n")) { log("media up $n: ${if (spent(tries, "^$n")) "retries spent" else "not in ${media.path} or too big"}, not sent"); up -= n; tries.remove("^$n"); continue }
             runCatching { PeerSync.open(hub, "/media/put?n=${CardWire.query(n)}", device, secret, f.readBytes()).run { try { check(responseCode == 200) { "put $n: $responseCode" } } finally { disconnect() } } }
-                .onSuccess { up -= n; tries.remove("^$n") }.onFailure { failed(tries, "^$n"); log("media up $n failed: $it") }
+                .onSuccess { up -= n; tries.remove("^$n") }.onFailure { if (failed(tries, "^$n")) log("media up $n failed: $it") }
         }
         wanted(MEDIA_UP, up)
         media.mkdirs()
@@ -120,7 +122,7 @@ class CardClient(private val prefs: PeerPrefs, private val mediaDir: () -> File,
                     u.inputStream.use { i -> tmp.outputStream().use { i.copyTo(it) } }
                     Files.move(tmp.toPath(), File(media, n).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                 } finally { u.disconnect(); tmp.delete() }
-            }.onSuccess { down -= n; tries.remove(n) }.onFailure { failed(tries, n); log("media down $n failed: $it") }
+            }.onSuccess { down -= n; tries.remove(n) }.onFailure { if (failed(tries, n)) log("media down $n failed: $it") }
         }
         wanted(MEDIA_DOWN, down)
         prefs.put(MEDIA_TRIES, tries.takeIf { it.length() > 0 }?.toString())
