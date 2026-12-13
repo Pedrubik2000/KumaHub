@@ -66,6 +66,14 @@ class PeerSync(
                 if (body != null) { requestMethod = "POST"; doOutput = true; setFixedLengthStreamingMode(body.size); outputStream.use { it.write(body) } }
             }
 
+        fun registerSibling(address: String, device: String, secret: String, siblingSecret: String): String {
+            val body = JSONObject().put("secret", siblingSecret).toString().toByteArray()
+            val c = open(address, "/sibling", device, secret, body)
+            val text = (if (c.responseCode == 200) c.inputStream else c.errorStream)?.use { String(it.readBytes(), Charsets.UTF_8) }.orEmpty()
+            if (c.responseCode != 200) error("sibling: ${c.responseCode} $text")
+            return JSONObject(text).getString("device")
+        }
+
         fun pairPeer(address: String, me: kumahub.srs.hub.HubStore, secret: String): PairState = try {
             val a = post("http://${address.trim()}/pair", JSONObject().put("device", me.hubName).put("secret", secret).toString().toByteArray(), emptyMap())
             when (a.status) {

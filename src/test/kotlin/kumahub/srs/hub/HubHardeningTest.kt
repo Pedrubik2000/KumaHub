@@ -149,4 +149,20 @@ class HubHardeningTest {
         s.addPeer("Phone", "p")
         assertFalse(JSONObject(f.readText()).getJSONObject("pending").has("Tab"))
     }
+
+    @Test fun aPairedAppRegistersItsKumahonSiblingWithoutAnAllowTap() {
+        val h = hub()
+        val address = "127.0.0.1:${h.localPort}"
+        h.store.addPeer("Tab", "ab".repeat(32))
+        val mine = "cd".repeat(32)
+        assertEquals("Tab kumahon", PeerSync.registerSibling(address, "Tab", "ab".repeat(32), mine))
+        assertEquals(mine, h.store.secretOf("Tab kumahon"))
+        assertEquals("Tab kumahon", PeerSync.registerSibling(address, "Tab", "ab".repeat(32), "ef".repeat(32)))
+        assertEquals("ef".repeat(32), h.store.secretOf("Tab kumahon"))
+        assertFalse(runCatching { PeerSync.registerSibling(address, "Tab kumahon", "ef".repeat(32), "01".repeat(32)) }.isSuccess)
+        assertFalse(runCatching { PeerSync.registerSibling(address, "Stranger", "ab".repeat(32), "01".repeat(32)) }.isSuccess)
+        assertFalse(runCatching { PeerSync.registerSibling(address, "Tab", "00".repeat(32), "01".repeat(32)) }.isSuccess)
+        assertEquals(null, h.store.secretOf("Stranger kumahon"))
+        assertTrue(asked.isEmpty())
+    }
 }

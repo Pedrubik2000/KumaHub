@@ -43,6 +43,7 @@ class HubServer(
         const val MAX_ROUTE_BODY = 1 shl 20
         private const val STUCK_MS = 30_000L
         private val BUILT_IN = setOf("/pair", "/sync", "/setup")
+        const val SIBLING = " kumahon"
         const val DEADLINE_MS = 60_000L
         private const val DRAIN_MS = 2_000L
         private const val STALE_MS = 20_000L
@@ -69,7 +70,21 @@ class HubServer(
 
     fun route(path: String, maxBody: Int = MAX_ROUTE_BODY, handler: (Call) -> Reply) { limits[path] = maxBody; routes[path] = handler }
 
-    init { cards?.routes(this) }
+    init {
+        cards?.routes(this)
+        route("/sibling", MAX_PAIR_BODY) { c ->
+            val secret = JSONObject(String(c.body, Charsets.UTF_8)).optString("secret")
+            when {
+                c.device.endsWith(SIBLING) -> Reply(403, ByteArray(0))
+                secret.length !in 32..256 -> Reply(400, ByteArray(0))
+                else -> {
+                    val name = c.device + SIBLING
+                    store.removePeer(name); store.addPeer(name, secret); onChange()
+                    Reply(200, JSONObject().put("device", name).put("hub", store.hubName).toString().toByteArray())
+                }
+            }
+        }
+    }
 
     private val asking = ArrayList<Asking>()
     private val conflicts = HashMap<String, Long>()
