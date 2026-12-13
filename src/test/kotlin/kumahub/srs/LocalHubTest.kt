@@ -41,4 +41,16 @@ class LocalHubTest {
         assertTrue(pc.sync(), pc.status())
         assertEquals(listOf("猫\tねこ"), pcSrs.carded().map { it.first })
     }
+
+    @Test fun afterARestartWithoutJoinThePcsOwnSyncIsNotAChange() {
+        val first = LocalHub(File(dir, "hub/store.json"), "kumapie PC", SyncProtocol.KUMAPIE, port = 0).also { it.start() }
+        val pc = peer("kumapie PC", srs("pc"))
+        first.join(pc)
+        first.stop()
+        var changed = 0
+        val again = LocalHub(File(dir, "hub/store.json"), "kumapie PC", SyncProtocol.KUMAPIE, port = 0, changed = { changed++ }).also { hub = it; it.start() }
+        pc.adopt("127.0.0.1:${again.server.localPort}", requireNotNull(again.store.secretOf("kumapie PC")), again.name, again.store.app)
+        assertTrue(pc.sync(), pc.status())
+        assertEquals(0, changed)
+    }
 }
