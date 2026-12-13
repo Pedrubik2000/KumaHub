@@ -24,10 +24,12 @@ class HubStore(
         private const val SEEN = "alone_seen"
         private const val DONE = "alone_off_clean"
         private const val MARKS = "alone_marks"
+        const val PENDING_MS = 24 * 60 * 60 * 1000L
     }
 
     private val peers = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val pending = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val pendingAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val addresses = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val events = TreeMap<Long, JSONObject>()
     private val arrival = ArrayList<Long>()
@@ -48,6 +50,8 @@ class HubStore(
             val o = JSONObject(file.readText(Charsets.UTF_8))
             o.optJSONObject("peers")?.let { p -> p.keys().forEach { peers[it] = p.getString(it) } }
             o.optJSONObject("pending")?.let { p -> p.keys().forEach { pending[it] = p.getString(it) } }
+            o.optJSONObject("pendingAt")?.let { p -> p.keys().forEach { pendingAt[it] = p.getLong(it) } }
+            for (d in pending.keys) pendingAt.putIfAbsent(d, System.currentTimeMillis())
             o.optJSONObject("addresses")?.let { p -> p.keys().forEach { addresses[it] = p.getString(it) } }
             o.optJSONArray("events")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { events[it.getLong("id")] = it } }
             o.optJSONObject("progress")?.let { progress = it }
@@ -67,7 +71,7 @@ class HubStore(
             o.optJSONArray("arrival")?.let { a -> for (i in 0 until a.length()) a.getLong(i).takeIf { it in events && known.add(it) }?.let { arrival += it } }
             events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } }
         } catch (e: Exception) {
-            peers.clear(); pending.clear(); addresses.clear(); events.clear(); personal.clear(); arrival.clear(); partVer.clear(); verTop = 0; epoch = newEpoch()
+            peers.clear(); pending.clear(); pendingAt.clear(); addresses.clear(); events.clear(); personal.clear(); arrival.clear(); partVer.clear(); verTop = 0; epoch = newEpoch()
             progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); settings = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
             val bad = File(file.absoluteFile.parentFile, file.name + ".bad-" + System.currentTimeMillis())
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
@@ -79,14 +83,14 @@ class HubStore(
     fun secretOf(device: String?): String? = device?.let { peers[it] }?.ifEmpty { null }
 
     fun secretsOf(device: String?): List<String> =
-        if (device == null) emptyList() else listOfNotNull(pending[device]?.ifEmpty { null }, secretOf(device)).distinct()
+        if (device == null) emptyList() else listOfNotNull(pending[device]?.ifEmpty { null }?.takeIf { live(device) }, secretOf(device)).distinct()
 
     @Synchronized fun addPeer(device: String, secret: String) {
-        if (secretOf(device).let { it == null || it == secret }) { peers[device] = secret; pending.remove(device) } else pending[device] = secret
+        if (secretOf(device).let { it == null || it == secret }) { peers[device] = secret; pending.remove(device); pendingAt.remove(device) } else { pending[device] = secret; pendingAt[device] = System.currentTimeMillis() }
         save()
     }
 
-    @Synchronized fun removePeer(device: String) { peers.remove(device); pending.remove(device); addresses.remove(device); save() }
+    @Synchronized fun removePeer(device: String) { peers.remove(device); pending.remove(device); pendingAt.remove(device); addresses.remove(device); save() }
 
     @Synchronized fun seen(device: String, address: String) {
         if (address.isEmpty() || device !in peers() || addresses.put(device, address) == address) return
@@ -95,11 +99,13 @@ class HubStore(
 
     fun addressOf(device: String): String? = addresses[device]
 
-    fun peers(): Set<String> = peers.keys + pending.keys
+    fun peers(): Set<String> = peers.keys + pending.keys.filter(::live)
+
+    private fun live(device: String) = (pendingAt[device] ?: 0L) > System.currentTimeMillis() - PENDING_MS
 
     @Synchronized fun confirm(device: String, secret: String) {
-        if (pending[device] != secret) return
-        peers[device] = secret; pending.remove(device); save()
+        if (pending[device] != secret || !live(device)) return
+        peers[device] = secret; pending.remove(device); pendingAt.remove(device); save()
     }
 
     @Synchronized fun eventCount(): Int = events.size
@@ -187,7 +193,8 @@ class HubStore(
         .put("moved", JSONArray().put(JSONObject().put("what", "Review events").put("add", added).put("change", 0).put("keep", events.size - added)))
 
     private fun save() {
-        val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("pending", JSONObject(pending as Map<*, *>)).put("addresses", JSONObject(addresses as Map<*, *>))
+        pending.keys.filterNot(::live).forEach { pending.remove(it); pendingAt.remove(it) }
+        val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("pending", JSONObject(pending as Map<*, *>)).put("pendingAt", JSONObject(pendingAt as Map<*, *>)).put("addresses", JSONObject(addresses as Map<*, *>))
             .put("progress", progress).put("known", known).put("carded", carded).put("streams", streams).put("settings", settings).put("fsrs", fsrs).put("devices", devices)
             .put("personal", JSONArray(personal.values.toList())).put("events", JSONArray(events.values.toList()))
             .put("epoch", epoch).put("arrival", JSONArray(arrival)).put("partVer", JSONObject(partVer as Map<*, *>))

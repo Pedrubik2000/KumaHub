@@ -134,4 +134,19 @@ class HubHardeningTest {
         s.addPeer("b", "x")
         assertTrue(f.exists()); assertTrue(bad.readText().startsWith("{\"peers\""))
     }
+
+    @Test fun aRepairSecretNobodyConfirmsExpiresAfterADay() {
+        val f = File(dir, "pending.json")
+        HubStore(f, "hub").apply { addPeer("Tab", "old"); addPeer("Tab", "new") }
+        assertEquals(listOf("new", "old"), HubStore(f, "hub").secretsOf("Tab"))
+        val o = JSONObject(f.readText())
+        o.getJSONObject("pendingAt").put("Tab", System.currentTimeMillis() - HubStore.PENDING_MS - 1)
+        f.writeText(o.toString())
+        val s = HubStore(f, "hub")
+        assertEquals(listOf("old"), s.secretsOf("Tab"))
+        s.confirm("Tab", "new")
+        assertEquals("old", s.secretOf("Tab"))
+        s.addPeer("Phone", "p")
+        assertFalse(JSONObject(f.readText()).getJSONObject("pending").has("Tab"))
+    }
 }
