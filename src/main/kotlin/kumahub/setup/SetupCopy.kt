@@ -168,25 +168,26 @@ class SiblingPull(private val device: () -> String, private val file: File? = nu
         if (asked.optString("device") != sibling || Math.abs(now() - asked.optLong("at")) > FRESH_MS) return refuse(403, SetupCopy.WRONG_SIG)
         val pub = runCatching { Base64.getDecoder().decode(asked.getString("pub")) }.getOrNull() ?: return refuse(400, SetupCopy.FAILED)
         if (broken) return refuse(503, SetupCopy.FAILED)
+        if (sibling in pulled) return HubServer.Reply(410, ByteArray(0))
+        val out = runCatching {
+            val part = JSONObject()
+            for ((k, tv) in values) {
+                val (v, t) = tv
+                if (v == null || v is String && v.isBlank() || v is Collection<*> && v.isEmpty()) continue
+                name(k)?.let { part.put(it, JSONObject().put("v", SetupCopy.encode(v)).put("t", t).put("by", device())) }
+            }
+            SetupCopy.seal(secret, pub, JSONObject().put(kumahub.settings.SettingsSync.PART, part).toString().toByteArray())
+        }.getOrElse { return refuse(422, SetupCopy.FAILED) }
         val taken = synchronized(this) {
             if (!pulled.add(sibling)) return HubServer.Reply(410, ByteArray(0))
             runCatching { file?.let { it.parentFile?.mkdirs(); it.appendText(sibling + "\n") } }.onFailure { pulled.remove(sibling) }.isSuccess
         }
         if (!taken) return refuse(500, SetupCopy.FAILED)
-        val part = JSONObject()
-        for ((k, tv) in values) {
-            val (v, t) = tv
-            if (v == null || v is String && v.isBlank() || v is Collection<*> && v.isEmpty()) continue
-            name(k)?.let { part.put(it, JSONObject().put("v", SetupCopy.encode(v)).put("t", t).put("by", device())) }
-        }
-        val plain = JSONObject().put(kumahub.settings.SettingsSync.PART, part).toString().toByteArray()
-        return runCatching {
-            val out = SetupCopy.seal(secret, pub, plain)
-            HubServer.Reply(200, out, PeerSync.sign(secret, PeerSync.routeBytes(PATH, out)))
-        }.getOrElse { refuse(422, SetupCopy.FAILED) }
+        return HubServer.Reply(200, out, PeerSync.sign(secret, PeerSync.routeBytes(PATH, out)))
     }
 
     @Synchronized fun again(sibling: String) {
+        check(!broken) { "pulled list unreadable" }
         pulled.remove(sibling)
         val f = file ?: return
         val tmp = File(f.path + ".new")
