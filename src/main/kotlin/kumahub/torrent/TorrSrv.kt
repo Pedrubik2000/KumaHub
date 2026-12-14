@@ -5,6 +5,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -12,6 +13,8 @@ import java.util.concurrent.TimeUnit
 class TorrSrvException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 data class Magnet(val hash: String, val trackers: List<String>) {
+    fun uri(): String = "magnet:?xt=urn:btih:$hash" + trackers.joinToString("") { "&tr=" + URLEncoder.encode(it, "UTF-8") }
+
     companion object {
         private val HEX = Regex("^[0-9a-fA-F]{40}$")
 
