@@ -14,9 +14,10 @@ class LocalHub(
     log: (String) -> Unit = {},
     private val changed: () -> Unit = {},
     cards: CardHub? = null,
+    setup: ((device: String?, secrets: List<String>, sig: String?, body: ByteArray) -> HubServer.Reply)? = null,
 ) {
     val store = HubStore(file, name, person = "me", app = app, log = log)
-    val server = HubServer(store, port, bind, log = log, merger = { r -> store.merge(r).also { if (r.optString("device") != mine) changed() } }, cards = cards)
+    val server = HubServer(store, port, bind, log = log, merger = { r -> store.merge(r).also { if (r.optString("device") != mine) changed() } }, setup = setup, cards = cards)
 
     @Volatile private var mine: String? = name
 
