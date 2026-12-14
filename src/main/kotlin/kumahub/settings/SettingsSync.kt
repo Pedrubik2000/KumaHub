@@ -14,9 +14,11 @@ class SettingsSync(
     private val now: () -> Long = System::currentTimeMillis,
     private val defaults: Map<String, Any?> = emptyMap(),
     private val merge: (key: String, have: Any?, theirs: Any?) -> Any? = { _, _, theirs -> theirs },
+    private val secrets: Set<String> = SECRETS,
 ) {
     companion object {
         const val PART = "settings"
+        val SECRETS = setOf("rd_token", "anilist_token")
 
         fun names(keys: Set<String>, shared: Map<String, String>, app: String): Pair<(String) -> String?, (String) -> String?> {
             val name = { k: String -> if (k in keys) shared[k] ?: (app + k) else null }
@@ -65,6 +67,7 @@ class SettingsSync(
             if (m != null && !newer(e, m, k)) continue
             val have = values[k]
             val v = merge(k, have, decode(e.opt("v")))
+            if (k in secrets && empty(v) && !empty(have)) continue
             if (!same(json(have), json(v))) {
                 if (!fits(have, v)) continue
                 changes[k] = v
@@ -98,6 +101,8 @@ class SettingsSync(
         is JSONArray -> v.length() == 0
         else -> false
     } || key in defaults && same(e.opt("v"), json(defaults[key]))
+
+    private fun empty(v: Any?) = v == null || v == JSONObject.NULL || v is String && v.isBlank()
 
     private fun json(v: Any?): Any = when (v) {
         null, JSONObject.NULL -> JSONObject.NULL

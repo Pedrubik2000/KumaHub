@@ -75,16 +75,27 @@ class SettingsSyncTest {
     fun `a removed setting goes out as null and a null removes it on the other side`() {
         val a = sync("a", "tab")
         val b = sync("b", "pc")
-        a.outgoing(mapOf("rd_token" to "k"))
+        a.outgoing(mapOf("anki_deck" to "k"))
         clock = 5_000
         val gone = wire(a.outgoing(emptyMap()))
-        gone.getJSONObject("shared.rd_token").isNull("v") shouldBe true
-        gone.getJSONObject("shared.rd_token").has("v") shouldBe true
+        gone.getJSONObject("kumahon.anki_deck").isNull("v") shouldBe true
+        gone.getJSONObject("kumahon.anki_deck").has("v") shouldBe true
         var applied = emptyMap<String, Any?>()
-        b.incoming(wire(JSONObject().put("shared.rd_token", entry("k", 0, "tab"))), emptyMap()) { applied = it; emptySet() }
-        applied shouldBe mapOf("rd_token" to "k")
-        b.incoming(gone, mapOf("rd_token" to "k")) { applied = it; emptySet() }
-        applied shouldBe mapOf("rd_token" to null)
+        b.incoming(wire(JSONObject().put("kumahon.anki_deck", entry("k", 0, "tab"))), emptyMap()) { applied = it; emptySet() }
+        applied shouldBe mapOf("anki_deck" to "k")
+        b.incoming(gone, mapOf("anki_deck" to "k")) { applied = it; emptySet() }
+        applied shouldBe mapOf("anki_deck" to null)
+    }
+
+    @Test
+    fun `a blank or null key from another device never wipes a saved key`() {
+        val s = sync("a", "tab")
+        var applied = emptyMap<String, Any?>()
+        s.incoming(JSONObject().put("shared.rd_token", entry("", 9_000, "kp")), mapOf("rd_token" to "mine")) { applied = it; emptySet() } shouldBe emptySet()
+        s.incoming(JSONObject().put("shared.anilist_token", entry(null, 9_000, "kp")), mapOf("anilist_token" to "mine")) { applied = it; emptySet() } shouldBe emptySet()
+        applied shouldBe emptyMap()
+        s.incoming(JSONObject().put("shared.rd_token", entry("new", 9_500, "kp")), mapOf("rd_token" to "mine")) { applied = it; emptySet() } shouldBe setOf("rd_token")
+        s.incoming(JSONObject().put("shared.anilist_token", entry("t", 9_500, "kp")), emptyMap()) { applied = it; emptySet() } shouldBe setOf("anilist_token")
     }
 
     @Test
