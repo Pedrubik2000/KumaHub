@@ -1,6 +1,7 @@
 #!/bin/bash
 set -e
-out=$(realpath "${1:?usage: build.sh <jniLibs dir>}")
+mkdir -p "${1:?usage: build.sh <jniLibs dir>}"
+out=$(realpath "$1")
 cd "$(dirname "$0")"
 command -v go >/dev/null || { echo "put Go $(sed -n 's/^go //p' go.mod) on PATH" >&2; exit 1; }
 sdk=${ANDROID_HOME:?set ANDROID_HOME}
