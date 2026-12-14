@@ -1,0 +1,24 @@
+package kumahub.torrent
+
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.Test
+
+class TorrSrvTest {
+    private val hash = "0123456789abcdef0123456789abcdef01234567"
+
+    @Test fun magnetGivesHashAndTrackers() {
+        Magnet.parse("magnet:?xt=urn:btih:${hash.uppercase()}&dn=x&tr=udp%3A%2F%2Fa%3A1&tr=http%3A%2F%2Fb%2Fannounce") shouldBe
+            Magnet(hash, listOf("udp://a:1", "http://b/announce"))
+    }
+
+    @Test fun badMagnetsAreRefused() {
+        Magnet.parse("magnet:?xt=urn:btih:abc") shouldBe null
+        Magnet.parse("https://nyaa.si/x") shouldBe null
+        Magnet.parse("magnet:?dn=x") shouldBe null
+    }
+
+    @Test fun portLine() {
+        TorrSrv.port("PORT 51234\n") shouldBe 51234
+        TorrSrv.port("error") shouldBe null
+    }
+}
