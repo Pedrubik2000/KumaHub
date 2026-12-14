@@ -44,4 +44,9 @@ class LocalCardsTest {
         val rows = listOf(Triple(0, 2, "u"), Triple(3, 1, "k"))
         LocalCards.colourRows(JSONObject(LocalCards.colourRows(rows).toString())) shouldBe rows
     }
+
+    @Test fun undoAndMediaRequests() {
+        LocalCards.undo("kumapie PC kumahon").getString("device") shouldBe "kumapie PC kumahon"
+        LocalCards.media("kumahon_5 a.jpg") shouldBe "/media?name=kumahon_5+a.jpg"
+    }
 }

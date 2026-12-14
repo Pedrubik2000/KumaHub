@@ -21,6 +21,8 @@ object LocalCards {
     const val ANKI_PRESET = "/anki-preset"
     const val COLOURS = "/colours"
     const val SETTINGS_PULL = SiblingPull.PATH
+    const val UNDO = "/undo"
+    const val MEDIA = "/media"
 
     object Provider {
         const val HUB = "hub"
@@ -30,6 +32,8 @@ object LocalCards {
         const val CARD = "card"
         const val CONTEXT = "context"
         const val RATE = "rate"
+        const val UNDO = "undo"
+        const val MEDIA = "media"
     }
 
     data class Hub(val hub: String, val hubApp: String?, val hubName: String?) {
@@ -80,6 +84,10 @@ object LocalCards {
 
     fun import(cards: List<JSONObject>, reviews: List<JSONObject>, media: List<String>): JSONObject =
         JSONObject().put("cards", JSONArray(cards)).put("reviews", JSONArray(reviews)).put("media", JSONArray(media))
+
+    fun undo(device: String): JSONObject = JSONObject().put("device", device)
+
+    fun media(name: String): String = MEDIA + "?name=" + java.net.URLEncoder.encode(name, "UTF-8")
 
     fun colours(texts: List<String>): JSONObject = JSONObject().put("text", texts.joinToString("\n"))
 
