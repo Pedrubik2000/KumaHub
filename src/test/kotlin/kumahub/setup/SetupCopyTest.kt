@@ -97,28 +97,63 @@ class SetupCopyTest {
     private val values = mapOf<String, Pair<Any?, Long>>("rd_token" to ("t0k" to 42L), "addons" to (setOf("b", "a") to 7L), "nothing" to (null to 9L), "secret_other" to ("no" to 1L))
     private fun sig(body: ByteArray, secret: String = pullSecret) = kumahub.srs.PeerSync.sign(secret, kumahub.srs.PeerSync.routeBytes(SiblingPull.PATH, body))
 
+    private val mine = SetupCopy.ephemeral()
+    private fun ask(pull: SiblingPull, who: String = "Tab kumahon", body: ByteArray = pull.request(who, mine), secret: String = pullSecret, values: Map<String, Pair<Any?, Long>> = this.values) =
+        pull.answer(who, listOf(pullSecret), sig(body, secret), body, values, name)
+
     @Test fun aSiblingPullsTheSettingsOnceWithTheirRealTimes() {
         val f = File(dir, "pulled.txt")
         val pull = SiblingPull({ "Tab" }, f)
-        val body = "{}".toByteArray()
-        val r = pull.answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name)
+        val r = ask(pull)
         assertEquals(200, r.status)
         assertTrue(kumahub.srs.PeerSync.verify(pullSecret, kumahub.srs.PeerSync.routeBytes(SiblingPull.PATH, r.body), r.sig))
-        val part = JSONObject(String(r.body)).getJSONObject(SettingsSync.PART)
+        assertTrue("t0k" !in String(r.body), "the answer is sealed")
+        val part = JSONObject(String(SetupCopy.open(pullSecret, mine, r.body))).getJSONObject(SettingsSync.PART)
         assertEquals(setOf("shared.rd_token", "shared.addons"), part.keys().asSequence().toSet())
         assertEquals(42L, part.getJSONObject("shared.rd_token").getLong("t"))
         assertEquals("Tab", part.getJSONObject("shared.rd_token").getString("by"))
-        assertEquals(410, pull.answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
-        assertEquals(410, SiblingPull({ "Tab" }, f).answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
+        assertEquals(410, ask(pull).status)
+        assertEquals(410, ask(SiblingPull({ "Tab" }, f)).status)
         SiblingPull({ "Tab" }, f).also { it.again("Tab kumahon") }
-        assertEquals(200, SiblingPull({ "Tab" }, f).answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
+        assertEquals(200, ask(SiblingPull({ "Tab" }, f)).status)
     }
 
     @Test fun anUnverifiedCallerCannotUseUpThePull() {
         val pull = SiblingPull({ "Tab" })
-        val body = "{}".toByteArray()
-        assertEquals(403, pull.answer("Tab kumahon", listOf(pullSecret), sig(body, "00".repeat(32)), body, values, name).status)
+        val body = pull.request("Tab kumahon", mine)
+        assertEquals(403, ask(pull, body = body, secret = "00".repeat(32)).status)
         assertEquals(403, pull.answer("Tab kumahon", emptyList(), null, body, values, name).status)
-        assertEquals(200, pull.answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
+        assertEquals(200, ask(pull, body = body).status)
+    }
+
+    @Test fun aCapturedRequestCannotBeReplayedForAnotherDeviceOrLater() {
+        var clock = 1_000_000L
+        val pull = SiblingPull({ "Tab" }, now = { clock })
+        val body = pull.request("Tab kumahon", mine)
+        assertEquals(403, pull.answer("Phone kumahon", listOf(pullSecret), sig(body), body, values, name).status)
+        clock += SiblingPull.FRESH_MS + 1
+        assertEquals(403, ask(pull, body = body).status)
+        clock -= SiblingPull.FRESH_MS + 1
+        assertEquals(200, ask(pull, body = body).status)
+    }
+
+    @Test fun anUnreadablePulledListRefusesEveryPull() {
+        val f = File(dir, "pulled-held.txt").apply { writeText("Old kumahon\n") }
+        val held = runCatching { java.nio.channels.FileChannel.open(f.toPath(), java.nio.file.StandardOpenOption.READ, com.sun.nio.file.ExtendedOpenOption.NOSHARE_READ) }.getOrNull()
+        if (held == null) { println("skipped: this OS has no NOSHARE_READ"); return }
+        val pull = held.use { SiblingPull({ "Tab" }, f) }
+        assertEquals(503, ask(pull).status)
+    }
+
+    @Test fun aPullThatCannotBeSavedIsNotUsedUp() {
+        val f = File(dir, "pulled-is-a-folder").apply { mkdirs() }
+        val pull = SiblingPull({ "Tab" }, f)
+        assertEquals(500, ask(pull).status)
+        assertEquals(500, ask(pull).status)
+    }
+
+    @Test fun blanksAndEmptyListsAreNotSent() {
+        val r = ask(SiblingPull({ "Tab" }), values = mapOf("rd_token" to ("  " to 5L), "addons" to (emptySet<String>() to 6L)))
+        assertEquals(0, JSONObject(String(SetupCopy.open(pullSecret, mine, r.body))).getJSONObject(SettingsSync.PART).length())
     }
 }

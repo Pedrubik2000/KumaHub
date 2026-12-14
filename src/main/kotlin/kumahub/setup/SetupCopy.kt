@@ -37,7 +37,7 @@ object SetupCopy {
     private fun wire(m: Map<String, Any?>) = JSONObject().apply {
         m.forEach { (k, v) ->
             when {
-                v == null || v is String && v.isBlank() -> Unit
+                v == null || v is String && v.isBlank() || v is Collection<*> && v.isEmpty() -> Unit
                 v is Collection<*> -> put(k, JSONArray(v.filterNotNull().map { it.toString() }.let { if (v is Set<*>) it.sorted() else it }))
                 else -> put(k, v)
             }
@@ -150,27 +150,52 @@ class SetupHost(private val windowMs: Long = SetupCopy.WINDOW_MS, private val no
     }
 }
 
-class SiblingPull(private val device: () -> String, private val file: File? = null) {
-    private val pulled = ConcurrentHashMap.newKeySet<String>().also { set -> file?.takeIf { it.isFile }?.let { set += it.readLines().filter(String::isNotBlank) } }
+class SiblingPull(private val device: () -> String, private val file: File? = null, private val now: () -> Long = System::currentTimeMillis) {
+    private val broken: Boolean
+    private val pulled = ConcurrentHashMap.newKeySet<String>()
+
+    init {
+        broken = runCatching { file?.takeIf { it.isFile }?.let { pulled += it.readLines().filter(String::isNotBlank) } }.isFailure
+    }
+
+    fun request(sibling: String, mine: KeyPair, at: Long = now()): ByteArray =
+        JSONObject().put("device", sibling).put("at", at).put("pub", SetupCopy.pub(mine)).toString().toByteArray()
 
     fun answer(sibling: String, secrets: List<String>, sig: String?, body: ByteArray, values: Map<String, Pair<Any?, Long>>, name: (String) -> String?): HubServer.Reply {
-        val secret = secrets.firstOrNull { PeerSync.verify(it, PeerSync.routeBytes(PATH, body), sig) } ?: return HubServer.Reply(403, SetupCopy.WRONG_SIG.toByteArray())
-        if (!pulled.add(sibling)) return HubServer.Reply(410, ByteArray(0))
-        file?.let { it.parentFile?.mkdirs(); it.appendText(sibling + "\n") }
+        fun refuse(status: Int, line: String) = HubServer.Reply(status, line.toByteArray())
+        val secret = secrets.firstOrNull { PeerSync.verify(it, PeerSync.routeBytes(PATH, body), sig) } ?: return refuse(403, SetupCopy.WRONG_SIG)
+        val asked = runCatching { JSONObject(String(body)) }.getOrNull() ?: return refuse(400, SetupCopy.FAILED)
+        if (asked.optString("device") != sibling || Math.abs(now() - asked.optLong("at")) > FRESH_MS) return refuse(403, SetupCopy.WRONG_SIG)
+        val pub = runCatching { Base64.getDecoder().decode(asked.getString("pub")) }.getOrNull() ?: return refuse(400, SetupCopy.FAILED)
+        if (broken) return refuse(503, SetupCopy.FAILED)
+        val taken = synchronized(this) {
+            if (!pulled.add(sibling)) return HubServer.Reply(410, ByteArray(0))
+            runCatching { file?.let { it.parentFile?.mkdirs(); it.appendText(sibling + "\n") } }.onFailure { pulled.remove(sibling) }.isSuccess
+        }
+        if (!taken) return refuse(500, SetupCopy.FAILED)
         val part = JSONObject()
         for ((k, tv) in values) {
             val (v, t) = tv
-            if (v == null) continue
+            if (v == null || v is String && v.isBlank() || v is Collection<*> && v.isEmpty()) continue
             name(k)?.let { part.put(it, JSONObject().put("v", SetupCopy.encode(v)).put("t", t).put("by", device())) }
         }
-        val out = JSONObject().put(kumahub.settings.SettingsSync.PART, part).toString().toByteArray()
-        return HubServer.Reply(200, out, PeerSync.sign(secret, PeerSync.routeBytes(PATH, out)))
+        val plain = JSONObject().put(kumahub.settings.SettingsSync.PART, part).toString().toByteArray()
+        return runCatching {
+            val out = SetupCopy.seal(secret, pub, plain)
+            HubServer.Reply(200, out, PeerSync.sign(secret, PeerSync.routeBytes(PATH, out)))
+        }.getOrElse { refuse(422, SetupCopy.FAILED) }
     }
 
-    fun again(sibling: String) {
+    @Synchronized fun again(sibling: String) {
         pulled.remove(sibling)
-        file?.let { f -> f.writeText(pulled.joinToString("") { it + "\n" }) }
+        val f = file ?: return
+        val tmp = File(f.path + ".new")
+        tmp.writeText(pulled.joinToString("") { it + "\n" })
+        java.nio.file.Files.move(tmp.toPath(), f.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE)
     }
 
-    companion object { const val PATH = "/settings-pull" }
+    companion object {
+        const val PATH = "/settings-pull"
+        const val FRESH_MS = 2 * 60_000L
+    }
 }
