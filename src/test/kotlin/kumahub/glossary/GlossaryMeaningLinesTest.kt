@@ -30,4 +30,9 @@ class GlossaryMeaningLinesTest {
         assertEquals(listOf("with no regard to appearances; without caring about how one looks."),
             GlossaryNodes.meaningLines(GlossaryNodes.build("なりふりかまわず【なりふり構わず・形振り構わず】〔adv・exp〕\nwith no regard to appearances; without caring about how one looks.")))
     }
+
+    @Test fun fanshiHeadwordWithMarksAndTagsLeavesTheMeaning() {
+        assertEquals(listOf("I; me."), GlossaryNodes.meaningLines(GlossaryNodes.build("おれ・おらあ⛬・おり⛬・オレ【俺・己・🅁】\n〘pn〙\nI; me.")))
+        assertEquals(listOf("I; me."), GlossaryNodes.meaningLines(GlossaryNodes.build("うら・おら【己・俺・俺ら】\n〘pn〙\n〘arch〙 I; me.")))
+    }
 }

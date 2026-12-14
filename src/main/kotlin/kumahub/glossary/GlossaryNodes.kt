@@ -30,8 +30,8 @@ object GlossaryNodes {
     fun meaningLines(blocks: List<Block>): List<String> = blocks.map { b ->
         b.runs.filterNot { it.pill || it.ruby }.dropWhile { it.dim && MARKER.matches(it.text) }.joinToString("") { it.text }.replace(HEADWORD, "").trim()
     }.filter { line -> line.any(Char::isLetter) && !NOTE.matches(line) }
-    private val NOTE = Regex("""^〔[^〔〕]*〕$""")
-    private val HEADWORD = Regex("""^\s*[\p{IsHiragana}\p{IsKatakana}ー・]+【[^】]*】\s*(〔[^〔〕]*〕\s*)*""")
+    private val NOTE = Regex("""^[〔〘][^〔〕〘〙]*[〕〙]$""")
+    private val HEADWORD = Regex("""^\s*[^\s【A-Za-z]+【[^】]*】\s*([〔〘][^〔〕〘〙]*[〕〙]\s*)*""")
 
     class Budget(var chars: Int = MAX_CHARS, var blocks: Int = MAX_BLOCKS) {
         internal var cut = false
