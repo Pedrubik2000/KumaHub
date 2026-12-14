@@ -4,6 +4,7 @@ import kumahub.srs.PeerSync
 import kumahub.srs.hub.HubServer
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -20,6 +21,7 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 object SetupCopy {
+    const val MAX_ANSWER = 1 shl 20
     const val WINDOW_MS = 10 * 60_000L
     const val FAILED = "Could not copy the setup."
     const val GONE = "Could not copy the setup: pair the devices again."
@@ -28,8 +30,18 @@ object SetupCopy {
 
     class Bundle(val parts: Map<String, Map<String, Any?>>, val summary: Map<String, String> = emptyMap()) {
         fun toJson(): JSONObject = JSONObject()
-            .put("parts", JSONObject().apply { parts.forEach { (g, m) -> put(g, JSONObject().apply { m.forEach { (k, v) -> put(k, encode(v)) } }) } })
+            .put("parts", JSONObject().apply { parts.forEach { (g, m) -> wire(m).let { if (it.length() > 0) put(g, it) } } })
             .put("summary", JSONObject(summary))
+    }
+
+    private fun wire(m: Map<String, Any?>) = JSONObject().apply {
+        m.forEach { (k, v) ->
+            when {
+                v == null || v is String && v.isBlank() -> Unit
+                v is Collection<*> -> put(k, JSONArray(v.filterNotNull().map { it.toString() }.let { if (v is Set<*>) it.sorted() else it }))
+                else -> put(k, v)
+            }
+        }
     }
 
     sealed interface Got {
@@ -47,11 +59,11 @@ object SetupCopy {
         )
     }
 
-    fun copy(bundle: Bundle, ticked: Set<String>, accept: (group: String, key: String, value: Any?) -> Boolean = { _, _, _ -> true }, put: (key: String, value: Any?) -> Unit): List<String> {
+    fun copy(bundle: Bundle, ticked: Set<String>, accept: (group: String, key: String, value: Any?) -> Boolean, put: (key: String, value: Any?) -> Unit): List<String> {
         val copied = ArrayList<String>()
         for ((group, part) in bundle.parts) {
             if (group !in ticked) continue
-            for ((k, v) in part) if (accept(group, k, v)) { put(k, v); copied += k }
+            for ((k, v) in part) if (v != null && accept(group, k, v)) { put(k, v); copied += k }
         }
         return copied
     }
@@ -81,16 +93,19 @@ object SetupCopy {
 
     fun fetch(address: String, device: String, secret: String, mine: KeyPair): Got = runCatching {
         val c = PeerSync.open(address, "/setup", device, secret, "{}".toByteArray())
+        try {
         val code = c.responseCode
         when {
             code == 404 -> Got.Old
             code != 200 -> Got.Failed(GONE)
             else -> {
-                val body = c.inputStream.use { it.readBytes() }
+                val body = c.inputStream.use { it.readNBytes(MAX_ANSWER + 1) }
+                if (body.size > MAX_ANSWER) return@runCatching Got.Failed(FAILED)
                 if (!PeerSync.verify(secret, PeerSync.routeBytes("/setup", body), c.getHeaderField("X-Sig"))) Got.Failed(FAILED)
                 else Got.Ok(read(JSONObject(String(open(secret, mine, body)))))
             }
         }
+        } finally { c.disconnect() }
     }.getOrElse { Got.Failed(FAILED) }
 
     fun encode(v: Any?): Any = when (v) {
@@ -116,7 +131,11 @@ class SetupHost(private val windowMs: Long = SetupCopy.WINDOW_MS, private val no
 
     private val granted = ConcurrentHashMap<String, Entry>()
 
-    fun grant(device: String, pub: String) { if (pub.isNotEmpty()) granted[device] = Entry(pub, now()) }
+    fun grant(device: String, pub: String) {
+        if (pub.isEmpty()) return
+        granted.entries.removeIf { now() - it.value.at > windowMs }
+        granted[device] = Entry(pub, now())
+    }
 
     fun serve(secrets: List<String>, device: String?, sig: String?, body: ByteArray, build: () -> SetupCopy.Bundle): HubServer.Reply {
         fun refuse(status: Int, line: String) = HubServer.Reply(status, line.toByteArray())
@@ -131,15 +150,27 @@ class SetupHost(private val windowMs: Long = SetupCopy.WINDOW_MS, private val no
     }
 }
 
-class SiblingPull(private val device: () -> String, private val now: () -> Long = System::currentTimeMillis) {
-    private val pulled = ConcurrentHashMap.newKeySet<String>()
+class SiblingPull(private val device: () -> String, private val file: File? = null) {
+    private val pulled = ConcurrentHashMap.newKeySet<String>().also { set -> file?.takeIf { it.isFile }?.let { set += it.readLines().filter(String::isNotBlank) } }
 
-    fun answer(sibling: String, values: Map<String, Any?>, name: (String) -> String?): JSONObject? {
-        if (!pulled.add(sibling)) return null
+    fun answer(sibling: String, secrets: List<String>, sig: String?, body: ByteArray, values: Map<String, Pair<Any?, Long>>, name: (String) -> String?): HubServer.Reply {
+        val secret = secrets.firstOrNull { PeerSync.verify(it, PeerSync.routeBytes(PATH, body), sig) } ?: return HubServer.Reply(403, SetupCopy.WRONG_SIG.toByteArray())
+        if (!pulled.add(sibling)) return HubServer.Reply(410, ByteArray(0))
+        file?.let { it.parentFile?.mkdirs(); it.appendText(sibling + "\n") }
         val part = JSONObject()
-        for ((k, v) in values) name(k)?.let { part.put(it, JSONObject().put("v", SetupCopy.encode(v)).put("t", now()).put("by", device())) }
-        return JSONObject().put(kumahub.settings.SettingsSync.PART, part)
+        for ((k, tv) in values) {
+            val (v, t) = tv
+            if (v == null) continue
+            name(k)?.let { part.put(it, JSONObject().put("v", SetupCopy.encode(v)).put("t", t).put("by", device())) }
+        }
+        val out = JSONObject().put(kumahub.settings.SettingsSync.PART, part).toString().toByteArray()
+        return HubServer.Reply(200, out, PeerSync.sign(secret, PeerSync.routeBytes(PATH, out)))
     }
 
-    fun again(sibling: String) { pulled.remove(sibling) }
+    fun again(sibling: String) {
+        pulled.remove(sibling)
+        file?.let { f -> f.writeText(pulled.joinToString("") { it + "\n" }) }
+    }
+
+    companion object { const val PATH = "/settings-pull" }
 }

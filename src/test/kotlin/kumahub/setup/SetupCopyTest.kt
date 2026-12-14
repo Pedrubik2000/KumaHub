@@ -6,8 +6,6 @@ import kumahub.srs.hub.HubStore
 import org.json.JSONObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -80,18 +78,47 @@ class SetupCopyTest {
         assertEquals("pedro", o.getJSONObject("summary").getString("anilist"))
     }
 
-    @Test fun aSiblingPullsTheSettingsOnceInTheSettingsPartShape() {
-        val pull = SiblingPull({ "Tab" }, { 5_000L })
-        val name = { k: String -> if (k == "rd_token" || k == "addons") "shared.$k" else null }
-        val a = pull.answer("Tab kumahon", mapOf("rd_token" to "t0k", "addons" to setOf("b", "a"), "secret_other" to "no"), name)!!
-        val part = a.getJSONObject(SettingsSync.PART)
+    @Test fun nullsBlanksNumbersAndListsGoOnTheWireAsAndroidReadsThem() {
+        val b = SetupCopy.Bundle(mapOf("g" to mapOf("n" to null, "blank" to " ", "i" to 7, "l" to 8_000_000_000L, "s" to listOf(1, "x", null), "u" to "keep")))
+        val back = SetupCopy.read(JSONObject(b.toJson().toString()))
+        assertEquals(mapOf("i" to 7, "l" to 8_000_000_000L, "s" to listOf("1", "x"), "u" to "keep"), back.parts["g"])
+        assertTrue(SetupCopy.Bundle(mapOf("g" to mapOf("n" to null))).toJson().getJSONObject("parts").length() == 0)
+    }
+
+    @Test fun anUnknownKeyIsNotCopied() {
+        val put = ArrayList<String>()
+        val copied = SetupCopy.copy(bundle, setOf("keys", "anilist"), { _, k, _ -> k == "rd_token" }) { k, _ -> put += k }
+        assertEquals(listOf("rd_token"), copied)
+        assertEquals(copied, put)
+    }
+
+    private val pullSecret = "ef".repeat(32)
+    private val name = { k: String -> if (k == "rd_token" || k == "addons") "shared.$k" else null }
+    private val values = mapOf<String, Pair<Any?, Long>>("rd_token" to ("t0k" to 42L), "addons" to (setOf("b", "a") to 7L), "nothing" to (null to 9L), "secret_other" to ("no" to 1L))
+    private fun sig(body: ByteArray, secret: String = pullSecret) = kumahub.srs.PeerSync.sign(secret, kumahub.srs.PeerSync.routeBytes(SiblingPull.PATH, body))
+
+    @Test fun aSiblingPullsTheSettingsOnceWithTheirRealTimes() {
+        val f = File(dir, "pulled.txt")
+        val pull = SiblingPull({ "Tab" }, f)
+        val body = "{}".toByteArray()
+        val r = pull.answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name)
+        assertEquals(200, r.status)
+        assertTrue(kumahub.srs.PeerSync.verify(pullSecret, kumahub.srs.PeerSync.routeBytes(SiblingPull.PATH, r.body), r.sig))
+        val part = JSONObject(String(r.body)).getJSONObject(SettingsSync.PART)
         assertEquals(setOf("shared.rd_token", "shared.addons"), part.keys().asSequence().toSet())
-        assertEquals("t0k", part.getJSONObject("shared.rd_token").getString("v"))
-        assertEquals(5_000L, part.getJSONObject("shared.rd_token").getLong("t"))
+        assertEquals(42L, part.getJSONObject("shared.rd_token").getLong("t"))
         assertEquals("Tab", part.getJSONObject("shared.rd_token").getString("by"))
-        assertNull(pull.answer("Tab kumahon", emptyMap(), name))
-        pull.again("Tab kumahon")
-        assertNotNull(pull.answer("Tab kumahon", emptyMap(), name))
-        assertTrue(JSONObject(a.toString()).has("settings"))
+        assertEquals(410, pull.answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
+        assertEquals(410, SiblingPull({ "Tab" }, f).answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
+        SiblingPull({ "Tab" }, f).also { it.again("Tab kumahon") }
+        assertEquals(200, SiblingPull({ "Tab" }, f).answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
+    }
+
+    @Test fun anUnverifiedCallerCannotUseUpThePull() {
+        val pull = SiblingPull({ "Tab" })
+        val body = "{}".toByteArray()
+        assertEquals(403, pull.answer("Tab kumahon", listOf(pullSecret), sig(body, "00".repeat(32)), body, values, name).status)
+        assertEquals(403, pull.answer("Tab kumahon", emptyList(), null, body, values, name).status)
+        assertEquals(200, pull.answer("Tab kumahon", listOf(pullSecret), sig(body), body, values, name).status)
     }
 }
