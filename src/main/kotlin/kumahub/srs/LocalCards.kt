@@ -23,6 +23,7 @@ object LocalCards {
     const val SETTINGS_PULL = SiblingPull.PATH
     const val UNDO = "/undo"
     const val MEDIA = "/media"
+    const val DELETE = "/delete"
 
     object Provider {
         const val HUB = "hub"
@@ -34,6 +35,7 @@ object LocalCards {
         const val RATE = "rate"
         const val UNDO = "undo"
         const val MEDIA = "media"
+        const val DELETE = "delete"
     }
 
     data class Hub(val hub: String, val hubApp: String?, val hubName: String?) {
@@ -86,6 +88,8 @@ object LocalCards {
         JSONObject().put("cards", JSONArray(cards)).put("reviews", JSONArray(reviews)).put("media", JSONArray(media))
 
     fun undo(device: String): JSONObject = JSONObject().put("device", device)
+
+    fun delete(key: String, word: String?): JSONObject = JSONObject().put("key", key).put("word", word ?: "")
 
     fun media(name: String): String = MEDIA + "?name=" + java.net.URLEncoder.encode(name, "UTF-8")
 
