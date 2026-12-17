@@ -306,6 +306,7 @@ class HubStore(
         each("unwatched") { (it as Number).toLong() }
         each("read") { (it as JSONObject).optLong("at") }
         each("books") { (it as JSONObject).optLong("at") }
+        t = maxOf(t, kumahub.stats.ReadingSessions.latest(p))
         val watch = p.optJSONObject("watch")?.let { o -> o.keys().asSequence().sumOf { o.optDouble(it, 0.0) } } ?: 0.0
         return t to watch
     }
