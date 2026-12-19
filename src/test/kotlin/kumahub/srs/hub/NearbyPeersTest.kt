@@ -5,6 +5,7 @@ import kumahub.srs.SyncProtocol
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
@@ -71,6 +72,28 @@ class NearbyPeersTest {
         val (_, at) = hub()
         assertThrows<IllegalStateException> { NearbyPeers.ask(at, "Stranger", "d".repeat(64), "Stranger") }
         assertThrows<IllegalStateException> { NearbyPeers.ask(at, tab, "e".repeat(64), "Galaxy Tab") }
+    }
+
+    @Test fun `the secret never travels as it is`() {
+        val (store, at) = hub()
+        ask(at, phone, "Pixel 8a")
+        val raw = String(NearbyPeers.answer(store, tab, "{\"name\":\"Galaxy Tab\"}".toByteArray()).body)
+        val derived = NearbyPeers.secret(tab, secrets.getValue(tab), phone, secrets.getValue(phone))
+        assertTrue(derived !in raw)
+    }
+
+    @Test fun `two devices with one Nearby name are given to nobody`() {
+        val (_, at) = hub()
+        ask(at, phone, "Phone"); ask(at, old, "Phone")
+        assertEquals(emptyList<NearbyPeers.Peer>(), ask(at, tab, "Galaxy Tab"))
+    }
+
+    @Test fun `a device in the middle of pairing again gets nothing yet`() {
+        val (store, at) = hub()
+        ask(at, phone, "Pixel 8a")
+        store.addPeer(tab, "f".repeat(64))
+        assertNull(ask(at, tab, "Galaxy Tab"))
+        assertEquals(emptyList<NearbyPeers.Peer>(), ask(at, phone, "Pixel 8a"))
     }
 
     @Test fun `a bad name is refused`() {
