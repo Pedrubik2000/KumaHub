@@ -72,6 +72,7 @@ class HubServer(
 
     init {
         cards?.routes(this)
+        kumahub.srs.NearbyPeers.routes(this, store)
         route("/sibling", MAX_PAIR_BODY) { c ->
             val secret = JSONObject(String(c.body, Charsets.UTF_8)).optString("secret")
             when {

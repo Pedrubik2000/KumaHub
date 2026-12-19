@@ -31,6 +31,7 @@ class HubStore(
     private val pending = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val pendingAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val addresses = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val nearbyNames = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val events = TreeMap<Long, JSONObject>()
     private val arrival = ArrayList<Long>()
     private var epoch = newEpoch()
@@ -53,6 +54,7 @@ class HubStore(
             o.optJSONObject("pendingAt")?.let { p -> p.keys().forEach { pendingAt[it] = p.getLong(it) } }
             for (d in pending.keys) pendingAt.putIfAbsent(d, System.currentTimeMillis())
             o.optJSONObject("addresses")?.let { p -> p.keys().forEach { addresses[it] = p.getString(it) } }
+            o.optJSONObject("nearbyNames")?.let { p -> p.keys().forEach { nearbyNames[it] = p.getString(it) } }
             o.optJSONArray("events")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).let { events[it.getLong("id")] = it } }
             o.optJSONObject("progress")?.let { progress = it }
             o.optJSONObject("known")?.let { known = it }
@@ -71,7 +73,7 @@ class HubStore(
             o.optJSONArray("arrival")?.let { a -> for (i in 0 until a.length()) a.getLong(i).takeIf { it in events && known.add(it) }?.let { arrival += it } }
             events.keys.filter { it !in known }.let { if (it.isNotEmpty()) { arrival += it; if (o.has("arrival")) epoch = newEpoch() } }
         } catch (e: Exception) {
-            peers.clear(); pending.clear(); pendingAt.clear(); addresses.clear(); events.clear(); personal.clear(); arrival.clear(); partVer.clear(); verTop = 0; epoch = newEpoch()
+            peers.clear(); pending.clear(); pendingAt.clear(); addresses.clear(); nearbyNames.clear(); events.clear(); personal.clear(); arrival.clear(); partVer.clear(); verTop = 0; epoch = newEpoch()
             progress = JSONObject(); known = JSONObject(); carded = JSONObject(); streams = JSONObject(); settings = JSONObject(); fsrs = JSONObject(); devices = JSONObject()
             val bad = File(file.absoluteFile.parentFile, file.name + ".bad-" + System.currentTimeMillis())
             val moved = runCatching { file.renameTo(bad) }.getOrDefault(false)
@@ -90,7 +92,13 @@ class HubStore(
         save()
     }
 
-    @Synchronized fun removePeer(device: String) { peers.remove(device); pending.remove(device); pendingAt.remove(device); addresses.remove(device); save() }
+    @Synchronized fun removePeer(device: String) { peers.remove(device); pending.remove(device); pendingAt.remove(device); addresses.remove(device); nearbyNames.remove(device); save() }
+
+    @Synchronized fun setNearbyName(device: String, name: String) {
+        if (peers.containsKey(device) && nearbyNames.put(device, name) != name) save()
+    }
+
+    fun nearbyNames(): Map<String, String> = nearbyNames.filterKeys { peers.containsKey(it) }
 
     @Synchronized fun seen(device: String, address: String) {
         if (address.isEmpty() || device !in peers() || addresses.put(device, address) == address) return
@@ -195,6 +203,7 @@ class HubStore(
     private fun save() {
         pending.keys.filterNot(::live).forEach { pending.remove(it); pendingAt.remove(it) }
         val o = JSONObject().put("peers", JSONObject(peers as Map<*, *>)).put("pending", JSONObject(pending as Map<*, *>)).put("pendingAt", JSONObject(pendingAt as Map<*, *>)).put("addresses", JSONObject(addresses as Map<*, *>))
+            .put("nearbyNames", JSONObject(nearbyNames as Map<*, *>))
             .put("progress", progress).put("known", known).put("carded", carded).put("streams", streams).put("settings", settings).put("fsrs", fsrs).put("devices", devices)
             .put("personal", JSONArray(personal.values.toList())).put("events", JSONArray(events.values.toList()))
             .put("epoch", epoch).put("arrival", JSONArray(arrival)).put("partVer", JSONObject(partVer as Map<*, *>))
