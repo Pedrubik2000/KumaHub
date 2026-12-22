@@ -138,8 +138,7 @@ class PeerSync(
         data class Failed(val why: String) : PairState
     }
 
-    private fun fullParts(answer: JSONObject, sent: JSONObject?, file: java.io.File) {
-        val o = DeltaSync.absorb(answer, sent, hub()) ?: return
+    private fun saveParts(file: java.io.File, o: JSONObject) {
         runCatching {
             file.absoluteFile.parentFile?.mkdirs()
             val tmp = java.io.File(file.absoluteFile.parentFile, file.name + ".tmp")
@@ -276,7 +275,8 @@ class PeerSync(
 
     internal fun apply(store: Srs, answer: JSONObject, req: Req) {
         val device = req.device; val events = req.events; val upload = req.upload; val keyed = req.keyed; val sent = req.sent; val keySet = req.keySet; val cut = req.cut
-        partsCache?.let { f -> fullParts(answer, sent, f) }
+        val file = partsCache
+        val parts = file?.let { DeltaSync.absorb(answer, sent, hub()) }
         prefs.put(HUB_APP, answer.optString("app").ifEmpty { null })
         answer.optJSONObject("fsrs")?.optJSONObject(Srs.LANG)?.let { store.useFsrs(it.optString("params").ifEmpty { null }, it.optString("retention").ifEmpty { null }) }
         answer.optJSONObject("carded")?.let { store.takeCarded(it, device) }
@@ -300,8 +300,11 @@ class PeerSync(
             log("known words from kumapie: ${known.size}")
             knownSig = sig
         }
-        answer.optJSONObject("seq")?.let { prefs.put(SINCE, JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet)
-            .apply { if (answer.optBoolean("partial")) put("upto", cut).put("older", older(keyed + take.map { it.first }, cut)) }.toString()) }
+        val since = answer.optJSONObject("seq")?.let { JSONObject().put("hub", hub()).put("epoch", it.optString("epoch")).put("seq", it.optLong("top")).put("keys", keySet)
+            .apply { if (answer.optBoolean("partial")) put("upto", cut).put("older", older(keyed + take.map { it.first }, cut)) }.toString() }
+        answered(answer)
+        if (file != null && parts != null) saveParts(file, parts)
+        if (since != null) prefs.put(SINCE, since)
         say("ok: sent ${upload.length()}, took ${take.size}")
         log("sync with kumapie ok: sent ${upload.length()} of ${events.length()}, took ${take.size}")
     }
@@ -339,7 +342,6 @@ class PeerSync(
             val answer = JSONObject(String(a.body))
             if (req.upto != null && !answer.optBoolean("partial")) { prefs.put(SINCE, null); return syncOnce() }
             apply(store, answer, req)
-            answered(answer)
             val ms = { from: Long, to: Long -> (to - from) / 1_000_000 }
             log("sync timing: build ${ms(t0, t1)} ms, network ${ms(t1, t2)} ms, apply ${ms(t2, System.nanoTime())} ms, up ${req.body.size / 1024} KB, down ${a.body.size / 1024} KB")
             true

@@ -4,7 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -47,6 +48,42 @@ class PeerSyncApplyTest {
         runCatching { peer.apply(store, answer(JSONArray().put(5)), req) }.also { assertTrue(it.isFailure) }
         assertNull(prefs[PeerSync.SINCE])
         assertNull(prefs[PeerSync.LAST_RESULT])
-        assertNotNull(File(dir, "parts.json").takeIf { it.isFile })
+        assertFalse(File(dir, "parts.json").exists())
+    }
+
+    @Test fun failedSettingsSaveLeavesBothCursorsReplayableAcrossRestart() {
+        val file = File(dir, "parts.json")
+        fun response(version: Int) = answer(JSONArray()).apply {
+            getJSONObject("seq").put("top", version)
+            getJSONObject("parts").put("w:settings", version)
+            put("settings", JSONObject().put("value", version))
+            if (version == 2) {
+                remove("known")
+                put("parts_partial", true)
+            }
+        }
+        peer.apply(store, response(1), peer.buildRequest(store))
+        val original = file.readText()
+        var attempts = 0
+        fun client() = PeerSync(prefs.asPrefs(), { store }, "m", answered = {
+            assertEquals(1, JSONObject(prefs[PeerSync.SINCE]!!).getInt("seq"))
+            assertEquals(original, file.readText())
+            assertEquals(7, it.getJSONObject("known").getJSONObject("ja").getInt("time"))
+            assertEquals(2, it.getJSONObject("settings").getInt("value"))
+            if (++attempts == 1) throw java.io.IOException("settings write failed")
+        }).also { it.partsCache = file }
+        val first = client()
+        assertThrows(java.io.IOException::class.java) { first.apply(store, response(2), first.buildRequest(store)) }
+        fun cursors(p: PeerSync, version: Int) {
+            val since = JSONObject(String(p.buildRequest(store).body)).getJSONObject("since")
+            assertEquals(version, since.getInt("seq"))
+            assertEquals(version, since.getJSONObject("parts").getInt("w:settings"))
+        }
+        cursors(first, 1)
+        val restarted = client()
+        cursors(restarted, 1)
+        restarted.apply(store, response(2), restarted.buildRequest(store))
+        cursors(client(), 2)
+        assertEquals(2, attempts)
     }
 }
